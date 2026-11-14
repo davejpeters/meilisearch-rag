@@ -12,7 +12,7 @@ from pathlib import Path
 import meilisearch
 from meilisearch.errors import MeilisearchApiError, MeilisearchTimeoutError
 
-from .config import Settings
+from .config import ConfigError, Settings
 
 #: What the embedding model sees. Deliberately excludes paths, ids, timestamps
 #: and other indexing metadata.
@@ -48,19 +48,68 @@ class TaskFailed(RuntimeError):
     """A Meilisearch task finished in a state other than ``succeeded``."""
 
 
+#: Extracted system trust stores, in the order they are checked. ``requests``
+#: defaults to certifi, which does *not* include locally installed roots
+#: (Caddy, mkcert, an internal CA), so a homelab server fails verification
+#: unless one of these is used.
+SYSTEM_CA_BUNDLES = (
+    "/etc/ssl/certs/ca-certificates.crt",  # Debian, Ubuntu, Arch
+    "/etc/pki/tls/certs/ca-bundle.crt",  # RHEL, CentOS, Fedora
+    "/etc/ssl/ca-bundle.pem",  # openSUSE
+    "/etc/ssl/cert.pem",  # macOS, Alpine
+)
+
+
+def default_ca_bundle() -> Path | None:
+    """Return the first readable system trust store, if one exists."""
+    for candidate in SYSTEM_CA_BUNDLES:
+        path = Path(candidate)
+        if path.is_file() and os.access(path, os.R_OK):
+            return path
+    return None
+
+
+def _validate_ca_bundle(path: Path) -> None:
+    if not path.is_file():
+        raise ConfigError(f"CA bundle not found: {path}")
+    if os.access(path, os.R_OK):
+        return
+
+    system = default_ca_bundle()
+    hint = (
+        f"Use the extracted system bundle instead: {system}"
+        if system
+        else "Copy the certificate somewhere this user can read."
+    )
+    mode = oct(path.stat().st_mode & 0o777)
+    raise ConfigError(
+        f"CA bundle is not readable by this user: {path} (mode {mode}). {hint}"
+    )
+
+
 def configure_ca_bundle(ca_bundle: Path | str | None) -> None:
-    """Point ``requests`` (and therefore the SDK) at a custom CA bundle.
+    """Point ``requests`` (and therefore the SDK) at a CA bundle.
 
     The Meilisearch Python client calls module-level ``requests`` functions, so
     ``requests.Session.verify`` cannot be used to configure it. ``requests``
     honours these environment variables for every request it makes.
+
+    Without an explicit bundle, an existing environment override is validated
+    and otherwise the operating system trust store is used. That makes locally
+    installed roots (the usual reason verification fails in a homelab) work
+    without any flags.
     """
-    if not ca_bundle:
+    if ca_bundle is None:
+        ca_bundle = os.environ.get("REQUESTS_CA_BUNDLE") or os.environ.get(
+            "CURL_CA_BUNDLE"
+        )
+    if ca_bundle is None:
+        ca_bundle = default_ca_bundle()
+    if ca_bundle is None:
         return
 
     path = Path(ca_bundle).expanduser()
-    if not path.is_file():
-        raise FileNotFoundError(f"CA bundle not found: {path}")
+    _validate_ca_bundle(path)
 
     os.environ["REQUESTS_CA_BUNDLE"] = str(path)
     os.environ["CURL_CA_BUNDLE"] = str(path)
