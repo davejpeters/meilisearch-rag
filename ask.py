@@ -591,10 +591,6 @@ def generate_answer(
 # ---------------------------------------------------------------------------
 
 
-def _clip(text: str, width: int) -> str:
-    return text if len(text) <= width else text[: width - 1] + "…"
-
-
 def format_search_summary(result: SearchResult) -> str:
     threshold = (
         result.ranking_threshold
@@ -614,33 +610,30 @@ def format_search_summary(result: SearchResult) -> str:
         ]
     )
 
+
 def format_passages(passages: Sequence[Passage]) -> str:
+    """Render each selected passage with its text, not just its metadata."""
     if not passages:
         return "No passages selected."
 
-    headers = ("Rank", "Score", "Page", "Chars", "Source", "Section")
-    rows = [
-        (
-            passage.ref,
-            f"{passage.score:.3f}" if passage.score is not None else "-",
-            str(passage.page) if passage.page is not None else "-",
-            str(len(passage.content)),
-            _clip(passage.source, 32),
-            _clip(passage.section, 44),
+    blocks: list[str] = []
+    for passage in passages:
+        location = passage.source
+        if passage.section and passage.section != "Unknown":
+            location = f"{location} — {passage.section}"
+        if passage.page is not None:
+            location = f"{location}, page {passage.page}"
+
+        score = f"{passage.score:.3f}" if passage.score is not None else "-"
+        header = f"[{passage.ref}] score {score}  {location}"
+        meta = f"    chunk {passage.chunk_id} · {len(passage.content)} chars"
+        body = "\n".join(
+            f"    {line}" if line else ""
+            for line in passage.content.strip().splitlines()
         )
-        for passage in passages
-    ]
-    widths = [
-        max(len(headers[i]), *(len(row[i]) for row in rows))
-        for i in range(len(headers))
-    ]
+        blocks.append(f"{header}\n{meta}\n\n{body}")
 
-    def render(row: Sequence[str]) -> str:
-        return "  ".join(cell.ljust(widths[i]) for i, cell in enumerate(row))
-
-    lines = [render(headers), "  ".join("-" * width for width in widths)]
-    lines.extend(render(row) for row in rows)
-    return "\n".join(lines)
+    return "\n\n".join(blocks)
 
 
 def format_answer(answer: Answer) -> str:
