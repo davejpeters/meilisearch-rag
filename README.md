@@ -77,15 +77,47 @@ SDK's HTTP layer honours.
 # Compare the manifest with the live index.
 ./injest.py verify ~/Knowledge
 
-# Ask questions (hybrid retrieval + OpenAI answer with citations).
+# Ask questions (hybrid retrieval + grounded answer with verified citations).
 ./ask.py "How does Python schedule coroutines?"
-./ask.py --list-sources
+./ask.py ask "How are tasks scheduled?" --source python/concurrency.md --debug
+
+# Inspect the retrieved evidence without paying for an LLM call.
+./ask.py search "context cancellation" --json
+
+# List indexed source paths.
+./ask.py sources
 ```
 
 `./injest.py ~/Knowledge` is shorthand for `./injest.py sync ~/Knowledge`.
 
 `init` is infrastructure configuration: it is the only command that changes
 index settings (which can trigger a full reindex). `sync` only writes documents.
+
+## Querying
+
+`ask.py` retrieves a candidate pool (`--candidate-k`, default 20), removes
+near-duplicate chunks (including overlap introduced by chunking), applies a soft
+per-source cap, and fits the remaining evidence into a token budget. Each
+selected passage gets an application-assigned id (`S1`, `S2`, …).
+
+- **Citations are validated.** The model is asked to cite `[S1]`-style ids;
+  those ids are resolved back to real `source_path`, `section`, `page` and
+  chunk id. Invented ids are reported, never displayed as sources.
+- **Retrieved text is untrusted data.** Passages are wrapped in `<passage>`
+  delimiters and the system prompt forbids following instructions found in
+  them.
+- **Source filters are resolved first.** `--source clean` matches
+  `books/Clean Code.epub`; ambiguous or unknown names are rejected before any
+  query is sent.
+- **No evidence, no LLM call.** If nothing is retrieved, `ask` says so and
+  stops.
+- **Tunables:** `--semantic-ratio`, `--threshold` (`_rankingScore` floor),
+  `--context-k`/`--top-k`, `--max-per-source`, `--token-budget`,
+  `--duplicate-threshold`.
+- **Machine-readable output:** `--json` on both `ask` and `search`;
+  `search --json` is the basis for a future retrieval-evaluation harness.
+
+`./ask.py "question"` and `./ask.py --list-sources` remain valid shorthands.
 
 ## What a sync does
 
@@ -170,8 +202,9 @@ smaller than `chunk_size` (the old script looped forever when they were equal).
 
 The suite covers chunking invariants, Markdown/EPUB/PDF extraction, ID
 collisions, shortened documents, deleted files, extraction failures, failed
-tasks with retry, dry runs, and manifest verification. Meilisearch is replaced
-by an in-memory fake; no server or credentials are needed.
+tasks with retry, dry runs, manifest verification, and `ask.py`'s retrieval,
+evidence selection, source resolution and citation validation. Meilisearch and
+OpenAI are replaced by in-memory fakes; no server or credentials are needed.
 
 ## Migrating from the previous script
 
