@@ -1,0 +1,6 @@
+meilisearch>=0.43,<0.44
+pymupdf>=1.24
+EbookLib>=0.18
+beautifulsoup4>=4.12
+markdown-it-py>=3.0
+openai>=1.40
