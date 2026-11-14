@@ -1,0 +1,191 @@
+# Meilisearch knowledge-base ingestion
+
+Index a folder of PDFs, EPUBs and Markdown files into Meilisearch, then ask
+questions against it with hybrid (keyword + semantic) search.
+
+The pipeline is intentionally small and Meilisearch-independent until the last
+step:
+
+```
+files -> extraction (sections/blocks) -> chunking -> normalized records
+                                                          |
+                                          SQLite manifest (what is indexed)
+                                                          |
+                                                     Meilisearch
+```
+
+## Setup
+
+Requires Python 3.11+.
+
+```sh
+uv venv .venv
+uv pip install -r requirements.txt
+```
+
+For the test suite:
+
+```sh
+uv pip install -r requirements-dev.txt
+```
+
+Credentials are read from the environment first, then from `pass`:
+
+| Variable | `pass` entry |
+| --- | --- |
+| `MEILI_API_KEY` | `meilisearch/admin_apikey` |
+| `OPENAI_API_KEY` | `openai/apikey` |
+
+`MEILI_URL` (default `https://search.omarchy`) and `MEILI_CA_BUNDLE` are also
+honoured. Each `*_PASS_ENTRY` variable overrides the `pass` entry name (for
+example `MEILI_API_KEY_PASS_ENTRY`).
+
+Prefer an API key scoped to the knowledge-base index and the actions this tool
+needs (search, documents add/delete, settings, tasks) over the default admin
+key.
+
+### TLS / custom CA
+
+The old script created a `requests.Session` with `verify = False`, but the
+Meilisearch SDK never used that session, so it had no effect. This version does
+not disable certificate verification. If your Meilisearch is behind a local CA
+(Caddy, mkcert, an internal CA), point the client at the CA bundle instead:
+
+```sh
+export MEILI_CA_BUNDLE="$HOME/.local/share/caddy/pki/authorities/local/root.crt"
+# or: injest.py sync ~/Knowledge --ca-bundle /path/to/root.crt
+```
+
+The bundle path is exported as `REQUESTS_CA_BUNDLE`/`CURL_CA_BUNDLE`, which the
+SDK's HTTP layer honours.
+
+## Commands
+
+```sh
+# One-time: create the index, primary key, embedder and field configuration.
+./injest.py init
+
+# Preview what a sync would do (no manifest, no index changes).
+./injest.py sync ~/Knowledge --dry-run
+
+# Index new/changed files, remove deleted ones, report failures.
+./injest.py sync ~/Knowledge
+
+# Local manifest summary and list of sources that need attention.
+./injest.py status ~/Knowledge
+
+# Compare the manifest with the live index.
+./injest.py verify ~/Knowledge
+
+# Ask questions (hybrid retrieval + OpenAI answer with citations).
+./ask.py "How does Python schedule coroutines?"
+./ask.py --list-sources
+```
+
+`./injest.py ~/Knowledge` is shorthand for `./injest.py sync ~/Knowledge`.
+
+`init` is infrastructure configuration: it is the only command that changes
+index settings (which can trigger a full reindex). `sync` only writes documents.
+
+## What a sync does
+
+1. Scans the folder and hashes each supported file (SHA-256).
+2. Compares the hash with the manifest entry for that path.
+3. Skips unchanged files; re-extracts new, modified, or previously failed ones.
+4. Uploads replacement chunks in batches bounded by count and serialized size,
+   waiting for each Meilisearch task to succeed.
+5. Deletes chunks beyond the new chunk count *after* the upload succeeded, so a
+   document stays searchable while it is being replaced.
+6. Deletes all chunks of files that no longer exist.
+7. Records success or failure in SQLite; a failed extraction keeps the previous
+   version, and a partially uploaded replacement is completed on the next run.
+
+Other properties:
+
+- **Identity** is the library-relative path (`Python/intro.md` vs
+  `Go/intro.md`), hashed into a stable `source_id`; chunk ids are
+  `source_id-00042`. File contents are hashed separately to detect changes.
+- **Stability**: a file whose size or mtime changes while it is being read is
+  skipped for that run instead of being half-indexed.
+- **Concurrency**: a lock file next to the manifest prevents two syncs from
+  racing on the same library.
+- **Per-file isolation**: a broken EPUB or an undecodable Markdown file is
+  reported and does not abort the run.
+- **Memory**: documents are generated one file at a time and uploaded in
+  bounded batches; the whole library is never held in memory.
+
+## Extracted schema
+
+```json
+{
+  "id": "9f2c…-00042",
+  "source_id": "9f2c…",
+  "source_path": "Books/Python/book.epub",
+  "source_name": "book.epub",
+  "source_type": "epub",
+  "title": "Python Concurrency",
+  "author": "Example Author",
+  "section": "Chapter 4 > Event Loops",
+  "page": null,
+  "chunk_index": 42,
+  "chunk_count": 120,
+  "content": "…",
+  "content_hash": "…",
+  "indexed_at": 1794679200,
+  "language": "en"
+}
+```
+
+Searchable: `title`, `section`, `content`. Filterable: `source_id`,
+`source_type`, `source_path`, `language`, `chunk_index`. The embedding document
+template is `Title / Section / Content` only, so paths and metadata are not sent
+to the embedding provider.
+
+Extraction details:
+
+- **PDF**: page by page (page numbers are preserved as sections). Pages with
+  almost no text are reported; a PDF with no extractable text at all fails with
+  an OCR hint instead of indexing an empty document.
+- **EPUB**: chapters are read in **spine order**, navigation documents are
+  skipped, scripts/styles/nav are removed, and the section title comes from the
+  first heading rather than `<title>`.
+- **Markdown**: parsed with `markdown-it-py`; heading hierarchy becomes section
+  titles (`Python > Concurrency > Event Loops`), fenced code blocks stay intact.
+  Non-UTF-8 files fail unless `--encoding` is given explicitly.
+
+## Chunking
+
+Chunks are built from structural blocks (paragraphs, list items, code fences)
+with a character budget, not by slicing a flattened string. Oversized blocks
+are split at sentence boundaries (prose) or line boundaries (code), overlap is
+taken at word boundaries, and a tiny trailing chunk is merged into the previous
+one. `--chunk-size` and `--overlap` control the budget; `overlap` must be
+smaller than `chunk_size` (the old script looped forever when they were equal).
+
+## Tests
+
+```sh
+.venv/bin/python -m pytest
+```
+
+The suite covers chunking invariants, Markdown/EPUB/PDF extraction, ID
+collisions, shortened documents, deleted files, extraction failures, failed
+tasks with retry, dry runs, and manifest verification. Meilisearch is replaced
+by an in-memory fake; no server or credentials are needed.
+
+## Migrating from the previous script
+
+The document schema and IDs changed. Old chunks (`source` field, MD5 ids) will
+not be matched by the new manifest, so rebuild the index once:
+
+```sh
+./injest.py init --recreate
+./injest.py sync ~/Knowledge
+```
+
+## Not included (deliberately)
+
+OCR fallback, local/Ollama embedders, reranking, automatic tagging, a retrieval
+evaluation harness, and a file watcher. The extraction/chunking layer already
+produces plain records, so any of those can be added without changing the
+parsers.
