@@ -361,6 +361,26 @@ class TestCitations:
         assert invalid == []
 
 
+class TestFormatPassages:
+    def test_includes_passage_text_and_metadata(self):
+        passages = [
+            ask.Passage("S1", "c1", "a.md", "Intro", "alpha body", score=0.9),
+            ask.Passage(
+                "S2", "c2", "b.pdf", "Body", "line one\nline two", page=7, score=0.5
+            ),
+        ]
+        output = ask.format_passages(passages)
+
+        assert "[S1] score 0.900  a.md — Intro" in output
+        assert "alpha body" in output
+        assert "[S2] score 0.500  b.pdf — Body, page 7" in output
+        assert "chunk c2" in output
+        assert "    line two" in output
+
+    def test_empty_selection(self):
+        assert ask.format_passages([]) == "No passages selected."
+
+
 class TestMessages:
     def test_question_is_outside_the_passages_delimiters(self):
         passages = [ask.Passage("S1", "c1", "a.md", "Intro", "alpha")]
