@@ -1,3 +1,20 @@
+[project]
+name = "meilisearch-rag"
+version = "0.1.0"
+requires-python = ">=3.12"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+
+[dependency-groups]
+dev = [
+    "beautifulsoup4>=4.12",
+    "ebooklib>=0.18",
+    "markdown-it-py>=3.0",
+    "meilisearch>=0.43,<0.44",
+    "openai>=1.40",
+    "pymupdf>=1.24",
+    "pytest>=8",
+    "ruff>=0.6",
+]
