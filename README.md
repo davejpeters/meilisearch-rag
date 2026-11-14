@@ -123,6 +123,9 @@ selected passage gets an application-assigned id (`S1`, `S2`, …).
   query is sent.
 - **No evidence, no LLM call.** If nothing is retrieved, `ask` says so and
   stops.
+- **`search` shows the evidence.** Each selected passage is printed with its
+  full text, `S1`-style id, ranking score, source path, section, page and chunk
+  id, so you can judge retrieval quality without an LLM call.
 - **Tunables:** `--semantic-ratio`, `--threshold` (`_rankingScore` floor),
   `--context-k`/`--top-k`, `--max-per-source`, `--token-budget`,
   `--duplicate-threshold`.
