@@ -31,10 +31,10 @@ uv pip install -r requirements-dev.txt
 
 Credentials are read from the environment first, then from `pass`:
 
-| Variable | `pass` entry |
-| --- | --- |
-| `MEILI_API_KEY` | `meilisearch/admin_apikey` |
-| `OPENAI_API_KEY` | `openai/apikey` |
+| Variable         | `pass` entry               |
+| ---------------- | -------------------------- |
+| `MEILI_API_KEY`  | `meilisearch/admin_apikey` |
+| `OPENAI_API_KEY` | `openai/apikey`            |
 
 `MEILI_URL` (default `https://search.omarchy`) and `MEILI_CA_BUNDLE` are also
 honoured. Each `*_PASS_ENTRY` variable overrides the `pass` entry name (for
@@ -48,16 +48,28 @@ key.
 
 The old script created a `requests.Session` with `verify = False`, but the
 Meilisearch SDK never used that session, so it had no effect. This version does
-not disable certificate verification. If your Meilisearch is behind a local CA
-(Caddy, mkcert, an internal CA), point the client at the CA bundle instead:
+not disable certificate verification.
+
+`requests` uses certifi by default, and certifi does not include roots installed
+in the operating system's trust store. When no bundle is configured, the client
+therefore uses the system trust store (`/etc/ssl/certs/ca-certificates.crt` and
+the usual equivalents) if one exists. Caddy, mkcert and internal CAs installed
+system-wide work without any flags.
+
+If you pass a bundle explicitly, it must be readable by the user running the
+tool:
 
 ```sh
 export MEILI_CA_BUNDLE="$HOME/.local/share/caddy/pki/authorities/local/root.crt"
 # or: injest.py sync ~/Knowledge --ca-bundle /path/to/root.crt
 ```
 
-The bundle path is exported as `REQUESTS_CA_BUNDLE`/`CURL_CA_BUNDLE`, which the
-SDK's HTTP layer honours.
+System trust anchors such as
+`/etc/ca-certificates/trust-source/anchors/*.crt` are often `0600 root:root`
+and cannot be read by a normal user. Point at the extracted bundle
+(`/etc/ssl/certs/ca-certificates.crt`) instead of the anchor, or copy the
+certificate to a user-readable location. The bundle path is exported as
+`REQUESTS_CA_BUNDLE`/`CURL_CA_BUNDLE`, which the SDK's HTTP layer honours.
 
 ## Commands
 
@@ -126,7 +138,7 @@ selected passage gets an application-assigned id (`S1`, `S2`, …).
 3. Skips unchanged files; re-extracts new, modified, or previously failed ones.
 4. Uploads replacement chunks in batches bounded by count and serialized size,
    waiting for each Meilisearch task to succeed.
-5. Deletes chunks beyond the new chunk count *after* the upload succeeded, so a
+5. Deletes chunks beyond the new chunk count _after_ the upload succeeded, so a
    document stays searchable while it is being replaced.
 6. Deletes all chunks of files that no longer exist.
 7. Records success or failure in SQLite; a failed extraction keeps the previous
