@@ -1,220 +1,259 @@
+#!/usr/bin/env python3
+"""Index PDF, EPUB and Markdown files into Meilisearch.
+
+Commands
+--------
+init    Create the index and apply its schema (primary key, embedder, fields).
+sync    Bring the index in line with a folder (add, replace, delete).
+status  Show what the local manifest says has been indexed.
+verify  Compare the manifest with the actual Meilisearch index.
+
+``injest.py ~/Knowledge`` is accepted as shorthand for ``injest.py sync ~/Knowledge``.
+"""
+
+from __future__ import annotations
+
 import argparse
-import hashlib
 import os
-import re
+import sys
+from dataclasses import replace
 from pathlib import Path
 
-import ebooklib
-import meilisearch
-import pymupdf
-import requests
-import sh
-import urllib3
-from bs4 import BeautifulSoup
-from ebooklib import epub
+from meilisearch.errors import MeilisearchError
 
-# Suppress insecure HTTPS warnings if desired
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+from kb import meili
+from kb.chunking import DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE, validate_chunking
+from kb.config import (
+    DEFAULT_BATCH_BYTES,
+    DEFAULT_BATCH_SIZE,
+    DEFAULT_INDEX,
+    DEFAULT_MAX_FILE_MB,
+    DEFAULT_MODEL,
+    DEFAULT_TIMEOUT_S,
+    DEFAULT_URL,
+    ConfigError,
+    Settings,
+    meili_api_key,
+    openai_api_key,
+)
+from kb.sync import run_sync, status_report, verify
 
-# --- BYPASS SSL FOR LOCAL DOMAIN ---
-# Create a custom session for requests that ignores SSL certificate validation
-session = requests.Session()
-session.verify = False  # Disable SSL verification for https://search.omarchy
-
-
-# Override the default HTTP client used by the Meilisearch python client
-class CustomHttpClient:
-    def __init__(self, base_url, api_key=None, timeout=None):
-        self.base_url = base_url
-        self.headers = {}
-        if api_key:
-            self.headers["Authorization"] = f"Bearer {api_key}"
-        # You can also pass timeout if needed
-
-    # The Meilisearch client expects a specific interface, but it's easier
-    # to just use requests directly via a custom patch or monkey-patching requests.
+COMMANDS = ("init", "sync", "status", "verify")
 
 
-pw = sh.Command("pass")
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="injest.py",
+        description="Maintain a Meilisearch index for a folder of documents.",
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
 
-# --- CONFIGURATION ---
-MEILI_URL = "https://search.omarchy"
-MEILI_MASTER_KEY = pw(
-    "show", "meilisearch/admin_apikey"
-).strip()  # Use the Default Admin API Key
-OPENAI_API_KEY = pw("show", "openai/apikey").strip()
-INDEX_NAME = "knowledge_base"
-# DOCS_FOLDER = "/path/to/files/"  # Folder containing your PDF, EPUB, and MD files
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument(
+        "--url",
+        default=os.environ.get("MEILI_URL", DEFAULT_URL),
+        help=f"Meilisearch URL (default: {DEFAULT_URL})",
+    )
+    common.add_argument(
+        "--api-key",
+        default=None,
+        help="Meilisearch API key (default: $MEILI_API_KEY, then 'pass show')",
+    )
+    common.add_argument(
+        "--ca-bundle",
+        default=os.environ.get("MEILI_CA_BUNDLE"),
+        help="PEM bundle used to verify the Meilisearch TLS certificate",
+    )
+    common.add_argument(
+        "--index",
+        default=DEFAULT_INDEX,
+        help=f"Index name (default: {DEFAULT_INDEX})",
+    )
+    common.add_argument(
+        "--timeout",
+        type=int,
+        default=DEFAULT_TIMEOUT_S,
+        metavar="SECONDS",
+        help=f"Maximum wait for one Meilisearch task (default: {DEFAULT_TIMEOUT_S})",
+    )
 
-CHUNK_SIZE = 1500  # Characters per chunk (~300-400 words)
-CHUNK_OVERLAP = 200  # Overlapping characters to preserve context between chunks
+    init_parser = subparsers.add_parser(
+        "init", parents=[common], help="create the index and apply its schema"
+    )
+    init_parser.add_argument(
+        "--model",
+        default=DEFAULT_MODEL,
+        help=f"OpenAI embedding model (default: {DEFAULT_MODEL})",
+    )
+    init_parser.add_argument(
+        "--recreate",
+        action="store_true",
+        help="delete the existing index first (destroys all indexed data)",
+    )
+    init_parser.add_argument(
+        "--yes", "-y", action="store_true", help="do not ask for confirmation"
+    )
+    init_parser.set_defaults(handler=cmd_init)
+
+    sync_parser = subparsers.add_parser(
+        "sync", parents=[common], help="index new and changed files, remove deleted ones"
+    )
+    sync_parser.add_argument("docs_folder", type=Path, help="folder containing documents")
+    sync_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="show what would change without touching Meilisearch",
+    )
+    sync_parser.add_argument(
+        "--chunk-size",
+        type=int,
+        default=DEFAULT_CHUNK_SIZE,
+        help=f"target characters per chunk (default: {DEFAULT_CHUNK_SIZE})",
+    )
+    sync_parser.add_argument(
+        "--overlap",
+        type=int,
+        default=DEFAULT_CHUNK_OVERLAP,
+        help=f"overlap between chunks in characters (default: {DEFAULT_CHUNK_OVERLAP})",
+    )
+    sync_parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=DEFAULT_BATCH_SIZE,
+        help=f"documents per upload request (default: {DEFAULT_BATCH_SIZE})",
+    )
+    sync_parser.add_argument(
+        "--batch-bytes",
+        type=int,
+        default=DEFAULT_BATCH_BYTES,
+        help=f"maximum bytes per upload request (default: {DEFAULT_BATCH_BYTES})",
+    )
+    sync_parser.add_argument(
+        "--max-file-mb",
+        type=int,
+        default=DEFAULT_MAX_FILE_MB,
+        help=f"skip files larger than this (default: {DEFAULT_MAX_FILE_MB} MB)",
+    )
+    sync_parser.add_argument(
+        "--manifest",
+        type=Path,
+        default=None,
+        help="manifest path (default: <docs_folder>/.kb-ingest/manifest.sqlite)",
+    )
+    sync_parser.add_argument(
+        "--encoding",
+        default=None,
+        help="fallback encoding for text files that are not valid UTF-8",
+    )
+    sync_parser.set_defaults(handler=cmd_sync)
+
+    for name, handler, help_text in (
+        ("status", cmd_status, "show the contents of the local manifest"),
+        ("verify", cmd_verify, "compare the manifest with the Meilisearch index"),
+    ):
+        sub = subparsers.add_parser(name, parents=[common], help=help_text)
+        sub.add_argument("docs_folder", type=Path, help="folder containing documents")
+        sub.add_argument("--manifest", type=Path, default=None, help="manifest path")
+        sub.set_defaults(handler=handler)
+
+    return parser
 
 
-def chunk_text(
-    text: str, chunk_size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP
-) -> list[str]:
-    """Splits clean text into overlapping chunks."""
-    text = re.sub(r"\s+", " ", text).strip()
-    if not text:
-        return []
+def settings_from_args(args: argparse.Namespace) -> Settings:
+    manifest = getattr(args, "manifest", None)
+    settings = Settings(
+        url=args.url,
+        api_key=args.api_key,
+        ca_bundle=Path(args.ca_bundle).expanduser() if args.ca_bundle else None,
+        index=args.index,
+        manifest=Path(manifest).expanduser() if manifest else None,
+        timeout_s=args.timeout,
+    )
 
-    chunks = []
-    start = 0
-    while start < len(text):
-        end = start + chunk_size
-        chunks.append(text[start:end])
-        start += chunk_size - overlap
-    return chunks
-
-
-def extract_pdf(file_path: Path) -> list[dict]:
-    """Extracts text page-by-page from a PDF and chunks it."""
-    docs = []
-    with pymupdf.open(file_path) as pdf:
-        for page_num, page in enumerate(pdf, start=1):
-            text = page.get_text()
-            for idx, chunk in enumerate(chunk_text(text)):
-                doc_id = hashlib.md5(
-                    f"{file_path.name}-p{page_num}-{idx}".encode()
-                ).hexdigest()
-                docs.append(
-                    {
-                        "id": doc_id,
-                        "source": file_path.name,
-                        "section": f"Page {page_num}",
-                        "content": chunk,
-                    }
-                )
-    return docs
+    if args.command == "sync":
+        validate_chunking(args.chunk_size, args.overlap)
+        settings = replace(
+            settings,
+            chunk_size=args.chunk_size,
+            overlap=args.overlap,
+            batch_size=args.batch_size,
+            batch_bytes=args.batch_bytes,
+            max_file_mb=args.max_file_mb,
+            encoding=args.encoding,
+        )
+    if args.command == "init":
+        settings = replace(settings, model=args.model)
+    return settings
 
 
-def extract_epub(file_path: Path) -> list[dict]:
-    """Extracts text chapter-by-chapter from an EPUB and chunks it."""
-    docs = []
-    book = epub.read_epub(str(file_path))
-    chapter_num = 0
+def cmd_init(args: argparse.Namespace) -> int:
+    settings = replace(settings_from_args(args), api_key=meili_api_key(args.api_key))
+    client = meili.build_client(settings)
 
-    for item in book.get_items():
-        if item.get_type() == ebooklib.ITEM_DOCUMENT:
-            chapter_num += 1
-            soup = BeautifulSoup(item.get_content(), "html.parser")
-            text = soup.get_text(separator=" ")
-            title = (
-                soup.title.string.strip()
-                if soup.title and soup.title.string
-                else f"Section {chapter_num}"
+    if args.recreate:
+        if not args.yes:
+            if not sys.stdin.isatty():
+                raise ConfigError("--recreate requires --yes when stdin is not a terminal")
+            answer = input(f"Delete and rebuild index '{settings.index}'? [y/N] ")
+            if answer.strip().lower() not in ("y", "yes"):
+                print("Aborted.")
+                return 1
+        if meili.index_exists(client, settings.index):
+            task = client.delete_index(settings.index)
+            meili.wait_for_task(
+                client,
+                task,
+                timeout_ms=settings.timeout_ms,
+                label=f"deleting index '{settings.index}'",
             )
 
-            for idx, chunk in enumerate(chunk_text(text)):
-                doc_id = hashlib.md5(
-                    f"{file_path.name}-c{chapter_num}-{idx}".encode()
-                ).hexdigest()
-                docs.append(
-                    {
-                        "id": doc_id,
-                        "source": file_path.name,
-                        "section": title,
-                        "content": chunk,
-                    }
-                )
-    return docs
+    meili.ensure_index(client, settings.index, timeout_ms=settings.timeout_ms)
+    meili.configure_index(client, settings.index, settings, openai_api_key())
+
+    print(f"Index '{settings.index}' is ready.")
+    print("  Primary key:  id")
+    print(f"  Embedder:     {settings.embedder} ({settings.model})")
+    print(f"  Searchable:   {', '.join(meili.SEARCHABLE_ATTRIBUTES)}")
+    print(f"  Filterable:   {', '.join(meili.FILTERABLE_ATTRIBUTES)}")
+    print("Run 'injest.py sync <folder>' to index documents.")
+    return 0
 
 
-def extract_markdown(file_path: Path) -> list[dict]:
-    """Extracts text from a Markdown file and chunks it."""
-    docs = []
-    text = file_path.read_text(encoding="utf-8", errors="ignore")
-    for idx, chunk in enumerate(chunk_text(text)):
-        doc_id = hashlib.md5(f"{file_path.name}-{idx}".encode()).hexdigest()
-        docs.append(
-            {
-                "id": doc_id,
-                "source": file_path.name,
-                "section": "Markdown Document",
-                "content": chunk,
-            }
-        )
-    return docs
+def cmd_sync(args: argparse.Namespace) -> int:
+    settings = settings_from_args(args)
+    if args.dry_run:
+        stats = run_sync(settings, args.docs_folder, client=None, dry_run=True)
+        return 0 if stats.failed == 0 else 1
+
+    settings = replace(settings, api_key=meili_api_key(args.api_key))
+    client = meili.build_client(settings)
+    stats = run_sync(settings, args.docs_folder, client=client)
+    return 0 if stats.failed == 0 else 1
 
 
-def setup_meilisearch(client: meilisearch.Client, index_name: str):
-    """Creates the index and configures the OpenAI embedder."""
-    index = client.index(index_name)
-
-    # Configure OpenAI embedder for automatic vectorization
-    index.update_embedders(
-        {
-            "openai": {
-                "source": "openAi",
-                "model": "text-embedding-3-small",
-                "apiKey": OPENAI_API_KEY,
-                "documentTemplate": "Source: {{doc.source}} | Section: {{doc.section}} | Content: {{doc.content}}",
-            }
-        }
-    )
-
-    # Allow filtering by source filename later
-    index.update_filterable_attributes(["source"])
-    return index
+def cmd_status(args: argparse.Namespace) -> int:
+    return status_report(settings_from_args(args), args.docs_folder)
 
 
-def main(docs_folder: Path, index_name: str):
-    folder = docs_folder.expanduser()
-    if not folder.exists():
-        folder.mkdir(parents=True)
-        print(
-            f"Created '{folder}'. Add your PDF, EPUB, or MD files there and run again."
-        )
-        return
+def cmd_verify(args: argparse.Namespace) -> int:
+    settings = replace(settings_from_args(args), api_key=meili_api_key(args.api_key))
+    client = meili.build_client(settings)
+    return 0 if verify(settings, args.docs_folder, client=client) else 1
 
-    client = meilisearch.Client(
-        MEILI_URL,
-        MEILI_MASTER_KEY or None,
-    )
-    print("Configuring Meilisearch index and OpenAI embedder...")
-    index = setup_meilisearch(client, index_name)
 
-    all_documents = []
-    for file_path in folder.rglob("*"):
-        ext = file_path.suffix.lower()
-        if ext == ".pdf":
-            print(f"Parsing PDF: {file_path.name}")
-            all_documents.extend(extract_pdf(file_path))
-        elif ext == ".epub":
-            print(f"Parsing EPUB: {file_path.name}")
-            all_documents.extend(extract_epub(file_path))
-        elif ext == ".md":
-            print(f"Parsing Markdown: {file_path.name}")
-            all_documents.extend(extract_markdown(file_path))
+def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] not in COMMANDS and not argv[0].startswith("-"):
+        argv.insert(0, "sync")  # backwards compatibility with the old CLI
 
-    if not all_documents:
-        print("No supported files (.pdf, .epub, .md) found.")
-        return
+    args = build_parser().parse_args(argv)
 
-    print(f"Uploading {len(all_documents)} chunks to Meilisearch...")
-    # Upload in batches of 500 to keep payloads fast and clean
-    batch_size = 500
-    for i in range(0, len(all_documents), batch_size):
-        batch = all_documents[i : i + batch_size]
-        task = index.add_documents(batch)
-        print(f"Queued batch {i // batch_size + 1} (Task UID: {task.task_uid})")
-
-    print("Done! Meilisearch is now generating embeddings in the background.")
+    try:
+        return args.handler(args)
+    except (ConfigError, MeilisearchError, OSError, RuntimeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(
-        description="Index PDF, EPUB, and Markdown files in Meilisearch."
-    )
-    parser.add_argument(
-        "docs_folder",
-        type=Path,
-        help="Folder containing files to index.",
-    )
-    parser.add_argument(
-        "--index",
-        default=INDEX_NAME,
-        help=f"Meilisearch index to use (default: {INDEX_NAME}).",
-    )
-    args = parser.parse_args()
-    main(args.docs_folder, args.index)
+    raise SystemExit(main())
