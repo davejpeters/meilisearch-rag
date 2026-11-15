@@ -98,6 +98,9 @@ certificate to a user-readable location. The bundle path is exported as
 
 # List indexed source paths.
 ./ask.py sources
+
+# Score labelled queries. No LLM call. See "Retrieval evaluation".
+./ask.py eval --cases eval/cases.jsonl --json
 ```
 
 `./injest.py ~/Knowledge` is shorthand for `./injest.py sync ~/Knowledge`.
@@ -145,10 +148,82 @@ selected passage gets an application-assigned id (`S1`, `S2`, …).
 - **Tunables:** `--semantic-ratio`, `--threshold` (`_rankingScore` floor),
   `--context-k`/`--top-k`, `--max-per-source`, `--token-budget`,
   `--duplicate-threshold`.
-- **Machine-readable output:** `--json` on both `ask` and `search`;
-  `search --json` is the basis for a future retrieval-evaluation harness.
+- **Machine-readable output:** `--json` on `ask`, `search`, and `eval`.
+- **Retrieval eval:** `eval` scores a JSONL file of labelled queries and does
+  not call an LLM. See [Retrieval evaluation](#retrieval-evaluation).
 
 `./ask.py "question"` and `./ask.py --list-sources` remain valid shorthands.
+
+## Retrieval evaluation
+
+`ask.py eval` measures retrieval without an LLM call. It scores two lists from
+the same search `ask` already runs:
+
+- **retrieval** — raw hits, in server order, after the ranking-score floor,
+  before dedupe and the token budget. Use this number to tune
+  `--semantic-ratio`, `--threshold`, and chunking.
+- **selected** — passages that would be sent to the model. This shows what
+  selection threw away. It is not the number to tune the embedder against.
+
+```sh
+./ask.py eval --cases eval/cases.jsonl
+./ask.py eval --cases eval/cases.jsonl --json --k 10
+```
+
+A low score is a measurement, not an error. The command exits non-zero only
+when the case file is missing, empty, or malformed, or when a `--source`
+filter does not resolve.
+
+`--k` defaults to `--candidate-k`. Hits that were not retrieved cannot be
+scored. `--semantic-ratio`, `--threshold`, `--candidate-k`, and `--source`
+are the same flags as `search`. A `source` field on a case overrides the
+command-line `--source`.
+
+### Case format
+
+One JSON object per line. Blank lines are ignored. `query` is required. Set
+`expected_sources`, `expected_chunk_ids`, or both. Unknown keys are an error.
+
+```json
+{"query": "How does Python schedule coroutines?", "expected_sources": ["python/concurrency.md"]}
+{"query": "context cancellation", "expected_chunk_ids": ["abc-00007"], "source": "go/context.md"}
+```
+
+Relevance is binary.
+
+- A source label with no `/` matches a hit whose `source_path` equals the
+  label, or whose path ends with the label. Write a filename, not an
+  extension: `epub` matches every EPUB path.
+- A source label that contains `/` matches only an equal `source_path`.
+- A chunk label matches only an equal chunk `id`.
+- A hit is credited to one label. Exact equality wins, then file order. Do
+  not put overlapping labels in the same case.
+
+If a case sets both label kinds, each kind is scored on its own and the case
+summary is the unweighted mean of the two. The aggregate is the unweighted
+mean of the case summaries. `--json` keeps the per-kind scores under
+`by_label`.
+
+`recall@k` is the fraction of labels present in the top k unique hits. `MRR`
+is `1 / rank` of the first relevant hit, else 0, and is not cut off by `k`.
+`nDCG@k` uses binary gains and a log2 discount, divided by the ideal ranking.
+A repeated hit of the same label counts once.
+
+The committed `eval/cases.jsonl` is a format example. Replace those paths
+with values from `./ask.py sources`, and replace placeholder chunk ids,
+before trusting a number.
+
+### Baseline
+
+No baseline has been recorded. Do not record one until `init` has regenerated
+embeddings, or the number describes the old 400-byte template cap. After the
+example cases have been replaced with labels from the real library:
+
+```sh
+./ask.py eval --cases eval/cases.jsonl --json > eval/baseline.json
+```
+
+Do not commit a baseline produced from the example cases.
 
 ## What a sync does
 
@@ -260,7 +335,6 @@ not be matched by the new manifest, so rebuild the index once:
 
 ## Not included (deliberately)
 
-OCR fallback, local/Ollama embedders, reranking, automatic tagging, a retrieval
-evaluation harness, and a file watcher. The extraction/chunking layer already
-produces plain records, so any of those can be added without changing the
-parsers.
+OCR fallback, local/Ollama embedders, reranking, automatic tagging, and a
+file watcher. The extraction/chunking layer already produces plain records,
+so any of those can be added without changing the parsers.

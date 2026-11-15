@@ -8,6 +8,8 @@ The package is deliberately small and dependency-light:
 * :mod:`kb.manifest` records what has actually been indexed in SQLite.
 * :mod:`kb.meili` is the only module that talks to Meilisearch.
 * :mod:`kb.sync` wires the three together and owns the synchronization rules.
+* :mod:`kb.eval` scores a labelled query file. It does not talk to Meilisearch
+  or an LLM.
 
 Meilisearch is one consumer of the pipeline, not part of it.
 """

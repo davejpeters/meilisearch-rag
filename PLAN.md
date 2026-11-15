@@ -22,15 +22,17 @@ Code is closed. `init` has not been run on the live server from this environment
 - [ ] Run `init`, then `sync`, on the live server. Do not pass the API key on
       the command line.
 
-## Phase 2 — Retrieval evaluation harness (ROADMAP Phase 2)
+## Phase 2 — Retrieval evaluation harness (ROADMAP Phase 2) `[x]`
 
-- [ ] Add `kb/eval.py`: JSONL cases (`query`, `expected_sources`,
+Baseline not recorded. Example cases are not labels for this library.
+
+- [x] Add `kb/eval.py`: JSONL cases (`query`, `expected_sources`,
       `expected_chunk_ids`, optional `source`), recall@k, MRR, nDCG@k.
-- [ ] Refactor retrieval so eval can score raw ranked candidates (before
+- [x] Refactor retrieval so eval can score raw ranked candidates (before
       dedupe/selection) without duplicating query logic.
-- [ ] Add `ask.py eval --cases cases.jsonl [--k N] [--json]`.
-- [ ] Unit-test metrics and the CLI wiring with fakes.
-- [ ] Document the case format and how to record a baseline.
+- [x] Add `ask.py eval --cases cases.jsonl [--k N] [--json]`.
+- [x] Unit-test metrics and the CLI wiring with fakes.
+- [x] Document the case format and how to record a baseline.
 
 ## Phase 3 — Chunking/config fingerprint (ROADMAP Phase 3)
 

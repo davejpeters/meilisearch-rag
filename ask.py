@@ -5,6 +5,7 @@ Commands:
     python ask.py ask "Why do goroutines leak?" [options]
     python ask.py search "context cancellation" [options]
     python ask.py sources [--json]
+    python ask.py eval --cases cases.jsonl [--k N] [--json]
 
 `ask` is the default, so `python ask.py "question"` still works.
 
@@ -30,7 +31,7 @@ import re
 import sys
 import time
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,7 @@ from kb.config import (
     meili_api_key,
     openai_api_key,
 )
+from kb.eval import load_cases, mean_metrics, score_case
 
 DEFAULT_MODEL = os.environ.get("KB_CHAT_MODEL", "gpt-4o-mini")
 
@@ -151,9 +153,14 @@ class SearchResult:
     source_filter: str | None
     semantic_ratio: float
     ranking_threshold: float | None
+    #: Raw hits in server order, after the score floor, before selection.
+    candidates: list[Passage] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        payload = asdict(self)
+        # Eval reads this field directly. search --json stays the selected view.
+        payload.pop("candidates", None)
+        return payload
 
 
 @dataclass
@@ -428,6 +435,7 @@ def retrieve(
         source_filter=source,
         semantic_ratio=config.semantic_ratio,
         ranking_threshold=config.ranking_threshold,
+        candidates=candidates,
     )
 
 
@@ -799,6 +807,25 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_connection_options(sources_parser)
     sources_parser.add_argument("--json", action="store_true", help="Emit JSON.")
+
+    eval_parser = subparsers.add_parser(
+        "eval",
+        help="Score retrieval against a JSONL case file. Does not call an LLM.",
+    )
+    eval_parser.add_argument(
+        "--cases",
+        required=True,
+        type=Path,
+        help="JSONL file of labelled queries.",
+    )
+    eval_parser.add_argument(
+        "--k",
+        type=int,
+        default=None,
+        help="Cutoff for recall@k and nDCG@k (default: --candidate-k).",
+    )
+    add_search_options(eval_parser)
+    eval_parser.add_argument("--json", action="store_true", help="Emit JSON.")
     return parser
 
 
@@ -872,6 +899,106 @@ def _validated_question(args: argparse.Namespace) -> str:
     if not question:
         raise ValueError("question cannot be empty")
     return question
+
+
+def _format_metrics(metrics, k: int) -> str:
+    return (
+        f"recall@{k}={metrics.recall:.3f}  "
+        f"MRR={metrics.mrr:.3f}  "
+        f"nDCG@{k}={metrics.ndcg:.3f}"
+    )
+
+
+def _format_eval(scores, k: int) -> str:
+    retrieval = mean_metrics([score.retrieval for score in scores])
+    selected = mean_metrics([score.selected for score in scores])
+    lines = [
+        f"{len(scores)} cases  k={k}",
+        "",
+        f"retrieval  {_format_metrics(retrieval, k)}",
+        f"selected   {_format_metrics(selected, k)}",
+        "",
+    ]
+    for index, score in enumerate(scores, start=1):
+        lines.append(f"[{index}] {score.query}")
+        lines.append(f"    retrieval  {_format_metrics(score.retrieval, k)}")
+        lines.append(f"    selected   {_format_metrics(score.selected, k)}")
+        if len(score.by_label) > 1:
+            lines.append("    (mean of " + ", ".join(score.by_label) + ")")
+    return "\n".join(lines)
+
+
+def _eval_payload(scores, k: int, config: SearchConfig) -> dict[str, Any]:
+    return {
+        "k": k,
+        "candidate_k": config.candidate_k,
+        "semantic_ratio": config.semantic_ratio,
+        "ranking_threshold": config.ranking_threshold,
+        "aggregate": {
+            "retrieval": mean_metrics([score.retrieval for score in scores]).to_dict(),
+            "selected": mean_metrics([score.selected for score in scores]).to_dict(),
+        },
+        "cases": [score.to_dict() for score in scores],
+    }
+
+
+def _case_source(case_source: str | None, default: str | None, available, where: str) -> str | None:
+    requested = case_source if case_source is not None else default
+    if not requested:
+        return None
+    try:
+        return resolve_source(requested, available)
+    except ValueError as exc:
+        raise ValueError(f"{where}: {exc}") from exc
+
+
+def run_eval(args: argparse.Namespace) -> int:
+    """Score labelled queries. Does not call an LLM."""
+    config = _search_config(args)
+    k = config.candidate_k if args.k is None else args.k
+    if k < 1:
+        raise ValueError("k must be at least 1")
+    if k > config.candidate_k:
+        print(
+            f"warning: k ({k}) is larger than --candidate-k ({config.candidate_k}); "
+            "recall cannot see hits that were not retrieved",
+            file=sys.stderr,
+        )
+
+    cases = load_cases(args.cases)
+    index = _open_index(args)
+    available: list[str] | None = None
+    if args.source or any(case.source for case in cases):
+        available, truncated = list_sources(index)
+        if truncated:
+            print(
+                "warning: the source list may be truncated by maxValuesPerFacet; "
+                "resolution by name may miss some documents",
+                file=sys.stderr,
+            )
+
+    default_source = None
+    if args.source:
+        default_source = _case_source(None, args.source, available, "command line")
+
+    scores = []
+    for case in cases:
+        source = _case_source(case.source, default_source, available, f"line {case.line}")
+        result = retrieve(index, case.query, config, source=source)
+        scores.append(
+            score_case(
+                case,
+                [(passage.source, passage.chunk_id) for passage in result.candidates],
+                [(passage.source, passage.chunk_id) for passage in result.passages],
+                k,
+            )
+        )
+
+    if args.json:
+        emit_json(_eval_payload(scores, k, config))
+    else:
+        print(_format_eval(scores, k))
+    return 0
 
 
 def run_search(args: argparse.Namespace) -> int:
@@ -952,7 +1079,7 @@ def run_ask(args: argparse.Namespace) -> int:
     return 0
 
 
-SUBCOMMANDS = {"ask", "search", "sources"}
+SUBCOMMANDS = {"ask", "search", "sources", "eval"}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -973,7 +1100,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    handlers = {"ask": run_ask, "search": run_search, "sources": run_sources}
+    handlers = {
+        "ask": run_ask,
+        "search": run_search,
+        "sources": run_sources,
+        "eval": run_eval,
+    }
     try:
         return handlers[args.command](args)
     except ValueError as exc:

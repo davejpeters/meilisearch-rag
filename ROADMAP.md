@@ -12,7 +12,7 @@ Last updated: 2026-11-14.
 
 Reviewed against the working tree on 2026-11-14.
 
-- Suite: **101 passed, 1 deselected** (`uv run pytest -q`). The deselected
+- Suite: **122 passed, 1 deselected** (`uv run pytest -q`). The deselected
   test is the opt-in Meilisearch integration check. `pytest -m integration`
   selects it and skips it unless `MEILI_INTEGRATION_URL` is set. No
   unknown-mark warning.
@@ -118,11 +118,15 @@ Paginating `get_documents` for libraries past 1,000 sources. Revisit only if
 
 ---
 
-## Phase 2 — Retrieval eval harness `[ ]`
+## Phase 2 — Retrieval eval harness `[x]`
 
-`search --json` is documented as the seed of a harness. Without recall@k,
-MRR, and nDCG, changes to `--semantic-ratio`, `--threshold`, `--chunk-size`,
-and any future reranker are not measurable. The harness must not call an LLM.
+The harness is in. No baseline has been recorded: the example cases are not
+labels for this library, and Phase 1's `init` has not run. Do not invent a
+number.
+
+`search --json` was the seed. Without recall@k, MRR, and nDCG, changes to
+`--semantic-ratio`, `--threshold`, `--chunk-size`, and any future reranker
+are not measurable. The harness does not call an LLM.
 
 ### Shape
 
@@ -168,13 +172,13 @@ and any future reranker are not measurable. The harness must not call an LLM.
 
 ### Done when
 
-- `ask.py eval --cases … --json` prints recall@k, MRR, and nDCG@k for raw
-  hits and for selected passages, with no OpenAI call.
-- Unit tests cover the metric edge cases above.
-- README replaces "future retrieval-evaluation harness" with the case format
-  and the command that records a baseline.
-- A baseline file exists, or the README says it has not been recorded yet
-  and gives the exact command. Do not invent numbers.
+- `[x]` `ask.py eval --cases … --json` prints recall@k, MRR, and nDCG@k for
+      raw hits and for selected passages, with no OpenAI call.
+- `[x]` Unit tests cover the metric edge cases above.
+- `[x]` README replaces "future retrieval-evaluation harness" with the case
+      format and the command that records a baseline.
+- `[x]` README says the baseline has not been recorded and gives the command.
+      No invented numbers. `eval/baseline.json` does not exist.
 
 ### Depends on
 
