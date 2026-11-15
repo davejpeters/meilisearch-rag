@@ -6,13 +6,13 @@ if the two disagree, this file wins.
 
 Status: `[ ]` not started · `[~]` in progress · `[x]` done
 
-Last updated: 2026-11-14.
+Last updated: 2026-11-15.
 
 ## Baseline
 
-Reviewed against the working tree on 2026-11-14.
+Reviewed against the working tree on 2026-11-15.
 
-- Suite: **122 passed, 1 deselected** (`uv run pytest -q`). The deselected
+- Suite: **131 passed, 1 deselected** (`uv run pytest -q`). The deselected
   test is the opt-in Meilisearch integration check. `pytest -m integration`
   selects it and skips it unless `MEILI_INTEGRATION_URL` is set. No
   unknown-mark warning.
@@ -187,13 +187,33 @@ The code can land before the reindex; the baseline cannot.
 
 ---
 
-## Phase 3 — Index fingerprint `[ ]`
+## Phase 3 — Index fingerprint `[x]`
 
-`classify()` (`kb/sync.py`) compares content hash, `EXTRACTION_VERSION`, and
-status. Changing `--chunk-size`, `--overlap`, the embedder, or the model
-leaves every unchanged file `unchanged`. The index keeps the old chunks.
+`classify()` (`kb/sync.py`) compared only content hash, `EXTRACTION_VERSION`,
+and status. Changing `--chunk-size`, `--overlap`, the embedder, or the model
+left every unchanged file `unchanged`, so the index kept the old chunks.
 
 `Manifest.get_meta` / `set_meta` already exist. Use them. Do not add a column.
+
+### Landed
+
+- `[x]` `index_fingerprint()` builds the object from `Settings` and
+      `meili.DOCUMENT_TEMPLATE`; one meta key, `index_fingerprint`, canonical
+      JSON with sorted keys and no secrets.
+- `[x]` `fingerprint_changes()` compares parsed objects and reports
+      `key old -> new`. A missing or unreadable fingerprint is a mismatch.
+      The dry run prints the reason.
+- `[x]` `classify(..., stale=True)` marks otherwise unchanged files
+      `modified`; content-only changes keep the existing behaviour.
+- `[x]` The new fingerprint is written only after a run with zero failures and
+      no planning errors. A failed run leaves the old value, so the next run
+      still reindexes.
+- `[x]` `sync --reindex` forces the same path when the fingerprint matches.
+      `--dry-run` writes no meta.
+- `[x]` Tests cover unchanged config, a chunk-size change, parsed-JSON
+      comparison, a missing fingerprint, a failed run, `--reindex`, and
+      dry-run output. 131 passed, 1 deselected; `ruff check` clean.
+- `[x]` README documents the fingerprint, the reindex cost, and `--reindex`.
 
 ### Shape
 
@@ -216,10 +236,10 @@ leaves every unchanged file `unchanged`. The index keeps the old chunks.
 
 ### Done when
 
-- Tests: unchanged config does not re-extract; a chunk-size change does; a
-  failed run does not store the new fingerprint; `--reindex` forces it;
-  dry-run writes nothing.
-- README says parameter changes reindex, and names `--reindex`.
+- `[x]` Tests: unchanged config does not re-extract; a chunk-size change does;
+      a failed run does not store the new fingerprint; `--reindex` forces it;
+      dry-run writes nothing.
+- `[x]` README says parameter changes reindex, and names `--reindex`.
 
 ### Depends on
 

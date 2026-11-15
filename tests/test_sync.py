@@ -1,11 +1,20 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from kb.config import Settings
 from kb.extract import source_id
 from kb.manifest import Manifest
-from kb.sync import batched, run_sync, verify
+from kb.sync import (
+    FINGERPRINT_KEYS,
+    FINGERPRINT_META_KEY,
+    batched,
+    fingerprint_changes,
+    run_sync,
+    verify,
+)
 from tests.conftest import FakeClient
 
 
@@ -219,3 +228,150 @@ def test_batched_rejects_invalid_limits():
         list(batched([], max_items=0))
     with pytest.raises(ValueError):
         list(batched([], max_items=1, max_bytes=0))
+
+
+def read_fingerprint(settings: Settings) -> dict | None:
+    with Manifest(settings.manifest) as manifest:
+        raw = manifest.get_meta(FINGERPRINT_META_KEY)
+    return json.loads(raw) if raw is not None else None
+
+
+def test_sync_records_a_canonical_fingerprint(library, tmp_path, client):
+    write_markdown(library / "a.md")
+    settings = make_settings(tmp_path)
+
+    run_sync(settings, library, client=client)
+
+    with Manifest(settings.manifest) as manifest:
+        raw = manifest.get_meta(FINGERPRINT_META_KEY)
+    assert raw is not None
+    fingerprint = json.loads(raw)
+    assert list(fingerprint) == sorted(FINGERPRINT_KEYS)
+    assert fingerprint["chunk_size"] == 120
+    assert fingerprint["overlap"] == 20
+    assert fingerprint["extraction_version"] >= 1
+    assert fingerprint["document_template_max_bytes"] >= 4096
+    assert "api_key" not in fingerprint
+    assert "test-key" not in raw
+
+
+def test_chunk_size_change_reindexes_unchanged_files(library, tmp_path, client):
+    write_markdown(library / "a.md", paragraphs=20)
+    run_sync(make_settings(tmp_path), library, client=client)
+    before = [document["content"] for document in client.source_documents("a.md")]
+
+    stats = run_sync(
+        make_settings(tmp_path, chunk_size=400), library, client=client
+    )
+
+    after = [document["content"] for document in client.source_documents("a.md")]
+    assert stats.modified == 1
+    assert stats.unchanged == 0
+    assert stats.chunks_uploaded == len(after)
+    assert after != before
+
+
+def test_fingerprint_is_compared_as_parsed_json_not_text(library, tmp_path, client):
+    write_markdown(library / "a.md")
+    settings = make_settings(tmp_path)
+    run_sync(settings, library, client=client)
+    with Manifest(settings.manifest) as manifest:
+        fingerprint = json.loads(manifest.get_meta(FINGERPRINT_META_KEY))
+        manifest.set_meta(
+            FINGERPRINT_META_KEY, json.dumps(fingerprint, indent=2)
+        )
+
+    stats = run_sync(settings, library, client=client)
+
+    assert stats.unchanged == 1
+    assert stats.chunks_uploaded == 0
+
+
+def test_missing_fingerprint_reindexes_even_when_content_is_unchanged(
+    library, tmp_path, client
+):
+    write_markdown(library / "a.md")
+    settings = make_settings(tmp_path)
+    run_sync(settings, library, client=client)
+    with Manifest(settings.manifest) as manifest:
+        manifest.connection.execute(
+            "DELETE FROM meta WHERE key = ?", (FINGERPRINT_META_KEY,)
+        )
+        manifest.connection.commit()
+
+    stats = run_sync(settings, library, client=client)
+
+    assert stats.modified == 1
+    assert stats.unchanged == 0
+    assert read_fingerprint(settings) is not None
+
+
+def test_failed_run_keeps_the_old_fingerprint(library, tmp_path, client):
+    write_markdown(library / "a.md")
+    settings = make_settings(tmp_path)
+    run_sync(settings, library, client=client)
+
+    write_markdown(library / "a.md", paragraphs=3)
+    client.fail_tasks = True
+    stale_settings = make_settings(tmp_path, chunk_size=200)
+    stats = run_sync(stale_settings, library, client=client)
+
+    assert stats.failed == 1
+    assert read_fingerprint(settings)["chunk_size"] == 120
+
+    client.fail_tasks = False
+    stats = run_sync(stale_settings, library, client=client)
+
+    assert stats.failed == 0
+    assert stats.modified == 1
+    assert read_fingerprint(settings)["chunk_size"] == 200
+
+
+def test_reindex_forces_a_reupload_without_content_changes(library, tmp_path, client):
+    write_markdown(library / "a.md")
+    settings = make_settings(tmp_path)
+    run_sync(settings, library, client=client)
+    wait_calls = client.wait_calls
+
+    stats = run_sync(settings, library, client=client, reindex=True)
+
+    assert stats.modified == 1
+    assert stats.unchanged == 0
+    assert stats.chunks_uploaded > 0
+    assert client.wait_calls > wait_calls
+
+
+def test_dry_run_reports_fingerprint_change_and_writes_nothing(
+    library, tmp_path, client, capsys
+):
+    write_markdown(library / "a.md")
+    settings = make_settings(tmp_path)
+    run_sync(settings, library, client=client)
+    before = read_fingerprint(settings)
+    wait_calls = client.wait_calls
+
+    stats = run_sync(
+        make_settings(tmp_path, chunk_size=200),
+        library,
+        client=client,
+        dry_run=True,
+    )
+
+    output = capsys.readouterr().out
+    assert stats.modified == 1
+    assert "chunk_size 120 -> 200" in output
+    assert "would be re-extracted" in output
+    assert read_fingerprint(settings) == before
+    assert client.wait_calls == wait_calls
+
+
+def test_fingerprint_changes_reports_each_difference():
+    current = {"chunk_size": 200, "overlap": 20, "extraction_version": 1}
+
+    assert fingerprint_changes(None, current) == ["no fingerprint recorded"]
+    assert fingerprint_changes(dict(current), current) == []
+    previous = dict(current, chunk_size=150, overlap=10)
+    assert fingerprint_changes(previous, current) == [
+        "chunk_size 150 -> 200",
+        "overlap 10 -> 20",
+    ]

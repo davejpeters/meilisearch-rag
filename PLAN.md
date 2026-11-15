@@ -34,13 +34,13 @@ Baseline not recorded. Example cases are not labels for this library.
 - [x] Unit-test metrics and the CLI wiring with fakes.
 - [x] Document the case format and how to record a baseline.
 
-## Phase 3 — Chunking/config fingerprint (ROADMAP Phase 3)
+## Phase 3 — Chunking/config fingerprint (ROADMAP Phase 3) `[x]`
 
-- [ ] Store an index fingerprint (chunk size, overlap, extraction version,
+- [x] Store an index fingerprint (chunk size, overlap, extraction version,
       embedder, model, template size) in the manifest `meta` table.
-- [ ] Treat a fingerprint mismatch as “re-extract everything”; add
+- [x] Treat a fingerprint mismatch as “re-extract everything”; add
       `sync --reindex` for an explicit rebuild.
-- [ ] Tests: parameter change reindexes, unchanged config does not, `--reindex`
+- [x] Tests: parameter change reindexes, unchanged config does not, `--reindex`
       forces it.
 
 ## Phase 4 — Packaging and CI (ROADMAP Phase 4)

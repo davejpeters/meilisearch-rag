@@ -83,6 +83,9 @@ certificate to a user-readable location. The bundle path is exported as
 # Index new/changed files, remove deleted ones, report failures.
 ./injest.py sync ~/Knowledge
 
+# Force a full rebuild (re-extract every source).
+./injest.py sync ~/Knowledge --reindex
+
 # Local manifest summary and list of sources that need attention.
 ./injest.py status ~/Knowledge
 
@@ -121,8 +124,16 @@ when the returned list hits it.
 Changing `documentTemplateMaxBytes` makes Meilisearch regenerate embeddings for
 existing documents. That can take a while and costs embedding-provider calls.
 After pulling this change, run `init`, then `sync` the library. `sync` alone
-does not apply settings, and it does not re-upload files whose content hash is
-unchanged.
+does not apply settings; it re-uploads a file only when its content hash or the
+index fingerprint changed.
+
+`sync` records an index fingerprint in the manifest: chunk size, overlap,
+extraction version, embedder, model, document template, and template byte cap.
+If any value differs from the last successful sync, every source is re-extracted
+and re-uploaded, and the dry run names the changed value, for example
+`chunk_size 1500 -> 2000`. The new fingerprint is written only after a run with
+zero failures, so a crashed or failed run leaves the index marked stale.
+`--reindex` forces the same full rebuild when no value changed.
 
 ## Querying
 
@@ -228,7 +239,9 @@ Do not commit a baseline produced from the example cases.
 ## What a sync does
 
 1. Scans the folder and hashes each supported file (SHA-256).
-2. Compares the hash with the manifest entry for that path.
+2. Compares the hash with the manifest entry for that path, and compares the
+   index fingerprint with the last successful sync. A fingerprint mismatch
+   marks every indexed file, not just the ones whose content changed.
 3. Skips unchanged files; re-extracts new, modified, or previously failed ones.
 4. Uploads replacement chunks in batches bounded by count and serialized size,
    waiting for each Meilisearch task to succeed.
@@ -301,6 +314,9 @@ are split at sentence boundaries (prose) or line boundaries (code), overlap is
 taken at word boundaries, and a tiny trailing chunk is merged into the previous
 one. `--chunk-size` and `--overlap` control the budget; `overlap` must be
 smaller than `chunk_size` (the old script looped forever when they were equal).
+Changing either parameter changes the index fingerprint, so the next `sync`
+re-extracts the library instead of leaving the old chunks in place;
+`--reindex` forces that rebuild without changing a parameter.
 
 ## Tests
 
@@ -310,7 +326,8 @@ smaller than `chunk_size` (the old script looped forever when they were equal).
 
 The suite covers chunking invariants, Markdown/EPUB/PDF extraction, ID
 collisions, shortened documents, deleted files, extraction failures, failed
-tasks with retry, dry runs, manifest verification, and `ask.py`'s retrieval,
+tasks with retry, dry runs, index fingerprint changes, manifest verification,
+and `ask.py`'s retrieval,
 evidence selection, source resolution and citation validation. Meilisearch and
 OpenAI are replaced by in-memory fakes; no server or credentials are needed.
 

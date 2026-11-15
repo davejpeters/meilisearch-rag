@@ -105,6 +105,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="show what would change without touching Meilisearch",
     )
     sync_parser.add_argument(
+        "--reindex",
+        action="store_true",
+        help="re-extract every source even if its content is unchanged",
+    )
+    sync_parser.add_argument(
         "--chunk-size",
         type=int,
         default=DEFAULT_CHUNK_SIZE,
@@ -223,12 +228,20 @@ def cmd_init(args: argparse.Namespace) -> int:
 def cmd_sync(args: argparse.Namespace) -> int:
     settings = settings_from_args(args)
     if args.dry_run:
-        stats = run_sync(settings, args.docs_folder, client=None, dry_run=True)
+        stats = run_sync(
+            settings,
+            args.docs_folder,
+            client=None,
+            dry_run=True,
+            reindex=args.reindex,
+        )
         return 0 if stats.failed == 0 else 1
 
     settings = replace(settings, api_key=meili_api_key(args.api_key))
     client = meili.build_client(settings)
-    stats = run_sync(settings, args.docs_folder, client=client)
+    stats = run_sync(
+        settings, args.docs_folder, client=client, reindex=args.reindex
+    )
     return 0 if stats.failed == 0 else 1
 
 

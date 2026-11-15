@@ -37,6 +37,21 @@ from .extract import (
 from .lock import RunLock
 from .manifest import Manifest, SourceRecord
 
+#: Manifest ``meta`` key holding the fingerprint of the last complete sync.
+FINGERPRINT_META_KEY = "index_fingerprint"
+
+#: Values that determine what the chunks look like and how they are embedded.
+#: Any difference means the index no longer matches the current configuration.
+FINGERPRINT_KEYS = (
+    "chunk_size",
+    "overlap",
+    "extraction_version",
+    "embedder",
+    "model",
+    "document_template",
+    "document_template_max_bytes",
+)
+
 
 @dataclass
 class SyncStats:
@@ -86,7 +101,73 @@ def batched(items, *, max_items: int, max_bytes: int | None = None):
         yield batch
 
 
-def classify(record: SourceRecord | None, content_hash: str) -> str:
+def index_fingerprint(settings: Settings) -> dict[str, object]:
+    """Return the configuration that determines the indexed chunks.
+
+    The embedder name and model describe the embedder ``init`` configures;
+    the template and byte cap are the values ``init`` would apply for this
+    chunk size. Secrets are deliberately absent, so the value is safe to store.
+    """
+    return {
+        "chunk_size": settings.chunk_size,
+        "overlap": settings.overlap,
+        "extraction_version": EXTRACTION_VERSION,
+        "embedder": settings.embedder,
+        "model": settings.model,
+        "document_template": meili.DOCUMENT_TEMPLATE,
+        "document_template_max_bytes": meili.document_template_max_bytes(settings),
+    }
+
+
+def fingerprint_json(fingerprint: dict[str, object]) -> str:
+    """Canonical storage form: sorted keys, no optional whitespace."""
+    return json.dumps(fingerprint, sort_keys=True, separators=(",", ":"))
+
+
+def load_fingerprint(manifest: Manifest) -> dict[str, object] | None:
+    """Return the stored fingerprint, or ``None`` if absent or unreadable."""
+    raw = manifest.get_meta(FINGERPRINT_META_KEY)
+    if raw is None:
+        return None
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def fingerprint_changes(
+    previous: dict[str, object] | None, current: dict[str, object]
+) -> list[str]:
+    """Return why the index is stale; empty means the fingerprint matches.
+
+    Values are compared as parsed objects, not as text, so JSON formatting
+    differences in an old manifest do not trigger a pointless reindex.
+    """
+    if previous is None:
+        return ["no fingerprint recorded"]
+    changes: list[str] = []
+    for key in sorted(set(previous) | set(current)):
+        old = previous.get(key)
+        new = current.get(key)
+        if old != new:
+            changes.append(
+                f"{key} {_fingerprint_value(old)} -> {_fingerprint_value(new)}"
+            )
+    return changes
+
+
+def _fingerprint_value(value: object) -> str:
+    if value is None:
+        return "unset"
+    if isinstance(value, str):
+        return json.dumps(value)
+    return str(value)
+
+
+def classify(
+    record: SourceRecord | None, content_hash: str, *, stale: bool = False
+) -> str:
     if record is None:
         return "new"
     if record.content_hash != content_hash:
@@ -95,13 +176,23 @@ def classify(record: SourceRecord | None, content_hash: str) -> str:
         return "modified"
     if record.status != "indexed":
         return "retry"
+    if stale:
+        return "modified"
     return "unchanged"
 
 
 def build_plan(
-    root: Path, records: dict[str, SourceRecord], max_file_bytes: int
+    root: Path,
+    records: dict[str, SourceRecord],
+    max_file_bytes: int,
+    *,
+    stale: bool = False,
 ) -> tuple[list[FilePlan], list[SourceRecord]]:
-    """Compare the filesystem with the manifest without changing anything."""
+    """Compare the filesystem with the manifest without changing anything.
+
+    ``stale`` means the index fingerprint changed, so an otherwise unchanged
+    file still has to be re-extracted under the new configuration.
+    """
     plans: list[FilePlan] = []
 
     for path in discover_files(root):
@@ -144,8 +235,19 @@ def build_plan(
             plans.append(FilePlan(path, rel_path, "error", record, reason=str(exc)))
             continue
 
+        action = classify(record, content_hash, stale=stale)
+        reason = None
+        if (
+            stale
+            and record is not None
+            and action == "modified"
+            and record.content_hash == content_hash
+            and record.extraction_version == EXTRACTION_VERSION
+            and record.status == "indexed"
+        ):
+            reason = "index fingerprint changed"
         plans.append(
-            FilePlan(path, rel_path, classify(record, content_hash), record, content_hash)
+            FilePlan(path, rel_path, action, record, content_hash, reason=reason)
         )
 
     present = {plan.rel_path for plan in plans}
@@ -159,6 +261,7 @@ def run_sync(
     *,
     client,
     dry_run: bool = False,
+    reindex: bool = False,
 ) -> SyncStats:
     root = Path(root).expanduser().resolve()
     if not root.is_dir():
@@ -183,8 +286,14 @@ def run_sync(
         if not dry_run:
             manifest.set_meta("root", str(root))
 
+        fingerprint = index_fingerprint(settings)
+        changes = fingerprint_changes(load_fingerprint(manifest), fingerprint)
+        stale = bool(changes) or reindex
+
         records = manifest.records()
-        plans, deleted = build_plan(root, records, settings.max_file_bytes)
+        plans, deleted = build_plan(
+            root, records, settings.max_file_bytes, stale=stale
+        )
 
         for plan in plans:
             if plan.action == "new":
@@ -199,6 +308,7 @@ def run_sync(
         stats.deleted = len(deleted)
 
         _print_scan(root, stats)
+        _print_fingerprint(changes, reindex=reindex, dry_run=dry_run)
 
         if dry_run:
             _print_dry_run(plans, deleted)
@@ -234,6 +344,17 @@ def run_sync(
             except Exception as exc:  # noqa: BLE001 - per-source isolation
                 stats.failed += 1
                 _error(f"removing {record.path}: {exc}")
+
+        if stale:
+            if stats.failed == 0 and not any(plan.action == "error" for plan in plans):
+                manifest.set_meta(
+                    FINGERPRINT_META_KEY, fingerprint_json(fingerprint)
+                )
+            else:
+                _error(
+                    "index fingerprint not updated because the run had failures; "
+                    "the next sync will re-index every source"
+                )
 
         _print_summary(stats)
         return stats
@@ -414,6 +535,17 @@ def _print_scan(root: Path, stats: SyncStats) -> None:
     print(f"  Unchanged:        {stats.unchanged:>6,}")
     print(f"  Deleted:          {stats.deleted:>6,}")
     print(f"  Skipped:          {stats.skipped:>6,}")
+
+
+def _print_fingerprint(
+    changes: list[str], *, reindex: bool, dry_run: bool
+) -> None:
+    if not changes and not reindex:
+        print("Index fingerprint: unchanged")
+        return
+    reasons = "; ".join(changes) if changes else "forced by --reindex"
+    action = "would be re-extracted" if dry_run else "will be re-extracted"
+    print(f"Index fingerprint: stale; every indexed source {action} ({reasons})")
 
 
 def _print_dry_run(plans: list[FilePlan], deleted: list[SourceRecord]) -> None:

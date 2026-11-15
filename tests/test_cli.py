@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from injest import build_parser, main, settings_from_args
@@ -54,6 +56,21 @@ def test_legacy_invocation_without_subcommand_is_a_dry_run(tmp_path):
 
     assert main([str(tmp_path), "--dry-run"]) == 0
     assert not (tmp_path / ".kb-ingest").exists()
+
+
+def test_sync_reindex_flag_is_forwarded(tmp_path, monkeypatch):
+    import injest
+
+    calls: dict[str, object] = {}
+
+    def fake_run_sync(settings, root, *, client, dry_run=False, reindex=False):
+        calls.update(client=client, dry_run=dry_run, reindex=reindex)
+        return SimpleNamespace(failed=0)
+
+    monkeypatch.setattr(injest, "run_sync", fake_run_sync)
+
+    assert main(["sync", str(tmp_path), "--reindex", "--dry-run"]) == 0
+    assert calls == {"client": None, "dry_run": True, "reindex": True}
 
 
 def test_init_wires_index_creation_and_settings(monkeypatch):
