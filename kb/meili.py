@@ -7,6 +7,7 @@ for an asynchronous task and turns a non-success status into an exception.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 import meilisearch
@@ -17,6 +18,20 @@ from .config import ConfigError, Settings
 #: What the embedding model sees. Deliberately excludes paths, ids, timestamps
 #: and other indexing metadata.
 DOCUMENT_TEMPLATE = "Title: {{doc.title}}\nSection: {{doc.section}}\nContent: {{doc.content}}"
+
+#: Meilisearch truncates the rendered document template to 400 bytes by
+#: default, which is shorter than a single chunk. Keep the whole chunk plus
+#: title/section in the embedded text.
+DOCUMENT_TEMPLATE_MAX_BYTES = 4096
+
+#: The default facet cap is 100, which silently truncates source lists used by
+#: ``ask.py --source`` and ``ask.py sources``.
+MAX_VALUES_PER_FACET = 1000
+
+#: ``documentTemplateMaxBytes`` was added in Meilisearch v1.11.
+MIN_SERVER_VERSION = (1, 11)
+
+_VERSION_PATTERN = re.compile(r"(\d+)\.(\d+)")
 
 SEARCHABLE_ATTRIBUTES = ["title", "section", "content"]
 FILTERABLE_ATTRIBUTES = [
@@ -143,17 +158,55 @@ def ensure_index(
     wait_for_task(client, task, timeout_ms=timeout_ms, label=f"creating index '{index_name}'")
 
 
+def ensure_server_version(
+    client: meilisearch.Client, *, minimum: tuple[int, int] = MIN_SERVER_VERSION
+) -> None:
+    """Fail early when the server cannot honour the index schema.
+
+    ``documentTemplateMaxBytes`` is silently ignored (or rejected) by older
+    servers, so a mismatch would quietly degrade embeddings.
+    """
+    get_version = getattr(client, "get_version", None)
+    if get_version is None:  # test doubles and very old SDKs
+        return
+
+    try:
+        payload = get_version()
+    except Exception as exc:  # SDK and HTTP errors vary by server version
+        raise ConfigError(f"could not determine the Meilisearch version: {exc}") from exc
+
+    raw = str((payload or {}).get("pkgVersion") or "")
+    match = _VERSION_PATTERN.match(raw)
+    if match is None:
+        return
+
+    version = (int(match.group(1)), int(match.group(2)))
+    if version < minimum:
+        raise ConfigError(
+            f"Meilisearch {minimum[0]}.{minimum[1]} or newer is required "
+            f"(server reports {raw}); older versions do not support "
+            "documentTemplateMaxBytes"
+        )
+
+
+def document_template_max_bytes(settings: Settings) -> int:
+    """Bytes of rendered template to embed: the whole chunk plus metadata."""
+    return max(DOCUMENT_TEMPLATE_MAX_BYTES, settings.chunk_size + 1024)
+
+
 def desired_settings(settings: Settings, openai_key: str) -> dict:
     return {
         "searchableAttributes": SEARCHABLE_ATTRIBUTES,
         "filterableAttributes": FILTERABLE_ATTRIBUTES,
         "displayedAttributes": DISPLAYED_ATTRIBUTES,
+        "faceting": {"maxValuesPerFacet": MAX_VALUES_PER_FACET},
         "embedders": {
             settings.embedder: {
                 "source": "openAi",
                 "model": settings.model,
                 "apiKey": openai_key,
                 "documentTemplate": DOCUMENT_TEMPLATE,
+                "documentTemplateMaxBytes": document_template_max_bytes(settings),
             }
         },
     }

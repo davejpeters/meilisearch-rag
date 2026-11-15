@@ -94,3 +94,51 @@ def test_no_system_store_leaves_requests_default(monkeypatch):
 
     assert "REQUESTS_CA_BUNDLE" not in meili.os.environ
     assert "CURL_CA_BUNDLE" not in meili.os.environ
+
+
+def test_desired_settings_embed_the_whole_chunk():
+    settings = meili.Settings(chunk_size=1500)
+
+    embedder = meili.desired_settings(settings, "key")["embedders"]["openai"]
+
+    assert embedder["documentTemplate"] == meili.DOCUMENT_TEMPLATE
+    assert embedder["documentTemplateMaxBytes"] >= 1500
+    assert embedder["documentTemplateMaxBytes"] == meili.DOCUMENT_TEMPLATE_MAX_BYTES
+
+
+def test_desired_settings_scale_with_large_chunks():
+    settings = meili.Settings(chunk_size=5000)
+
+    embedder = meili.desired_settings(settings, "key")["embedders"]["openai"]
+
+    assert embedder["documentTemplateMaxBytes"] > 5000
+
+
+def test_desired_settings_raise_the_facet_cap():
+    settings = meili.Settings()
+
+    assert (
+        meili.desired_settings(settings, "key")["faceting"]["maxValuesPerFacet"]
+        == meili.MAX_VALUES_PER_FACET
+    )
+
+
+class FakeVersionClient:
+    def __init__(self, version: str) -> None:
+        self.version = version
+
+    def get_version(self):
+        return {"pkgVersion": self.version}
+
+
+def test_server_version_accepts_supported_release():
+    meili.ensure_server_version(FakeVersionClient("1.11.2"))
+
+
+def test_server_version_rejects_old_release():
+    with pytest.raises(ConfigError, match="1.11"):
+        meili.ensure_server_version(FakeVersionClient("1.10.9"))
+
+
+def test_server_version_ignores_unknown_format():
+    meili.ensure_server_version(FakeVersionClient("development"))

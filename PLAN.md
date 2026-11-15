@@ -1,0 +1,93 @@
+# Implementation plan for ROADMAP.md
+
+Status and acceptance criteria live in [ROADMAP.md](ROADMAP.md). This file is
+the short checkbox view. If the two disagree, ROADMAP.md wins.
+
+Status legend: `[ ]` todo · `[~]` in progress · `[x]` done
+
+## Phase 1 — Retrieval correctness (ROADMAP Phase 1) `[~]`
+
+Code is closed. `init` has not been run on the live server from this environment.
+
+- [x] Set `documentTemplateMaxBytes` (>= 4096) in the embedder settings so the
+      whole chunk is embedded, not the first 400 bytes.
+- [x] Add a minimum Meilisearch version check (1.11) for `init`.
+- [x] Raise `faceting.maxValuesPerFacet` in `init` and read the nested setting
+      in `ask.py` so `--source` resolution does not silently truncate at 100.
+- [x] Add an opt-in integration test that applies the settings to a real server
+      and asserts the server kept them.
+- [x] Register the `integration` mark and drop the unused `noqa` so `ruff check`
+      and default `pytest` are clean.
+- [x] Document the reindex requirement and the 1.11 floor in the README.
+- [ ] Run `init`, then `sync`, on the live server. Do not pass the API key on
+      the command line.
+
+## Phase 2 — Retrieval evaluation harness (ROADMAP Phase 2)
+
+- [ ] Add `kb/eval.py`: JSONL cases (`query`, `expected_sources`,
+      `expected_chunk_ids`, optional `source`), recall@k, MRR, nDCG@k.
+- [ ] Refactor retrieval so eval can score raw ranked candidates (before
+      dedupe/selection) without duplicating query logic.
+- [ ] Add `ask.py eval --cases cases.jsonl [--k N] [--json]`.
+- [ ] Unit-test metrics and the CLI wiring with fakes.
+- [ ] Document the case format and how to record a baseline.
+
+## Phase 3 — Chunking/config fingerprint (ROADMAP Phase 3)
+
+- [ ] Store an index fingerprint (chunk size, overlap, extraction version,
+      embedder, model, template size) in the manifest `meta` table.
+- [ ] Treat a fingerprint mismatch as “re-extract everything”; add
+      `sync --reindex` for an explicit rebuild.
+- [ ] Tests: parameter change reindexes, unchanged config does not, `--reindex`
+      forces it.
+
+## Phase 4 — Packaging and CI (ROADMAP Phase 4)
+
+- [ ] Move runtime dependencies to `[project.dependencies]`.
+- [ ] Add `[build-system]`, `[project.scripts]` (`kb-ingest`, `kb-ask`), and a
+      dev dependency group (including Hypothesis).
+- [ ] Align `requires-python` and the README on 3.12+.
+- [ ] Remove duplicated `requirements*.txt`; document `uv sync --locked`.
+- [ ] Add `[tool.ruff]` (line length 100) and run `ruff format`.
+- [ ] Add `.github/workflows/ci.yml`: `uv sync --locked`, lint, format check,
+      tests on 3.12/3.13.
+
+## Phase 5 — CLI dispatch (ROADMAP Phase 5)
+
+- [ ] `ask.py`: only the first token decides whether `ask` is implied; add a
+      test for `ask.py what is search`.
+- [ ] `injest.py`: insert `sync` when options precede the folder, using known
+      option arity so `--url X sync DIR` still works.
+- [ ] Tests for both dispatch helpers.
+
+## Phase 6 — Correctness, security and performance
+
+- [ ] Cap `_merge_tiny_tail` so chunks never exceed `chunk_size`; add
+      Hypothesis property tests.
+- [ ] `load_secret`: whitespace-only env var falls through to `pass`.
+- [ ] Warn when `--api-key` is used (shell history/process list exposure).
+- [ ] Report encrypted PDFs as encrypted, not as scanned.
+- [ ] Escape passage/passages delimiters in prompt content.
+- [ ] Capture `finish_reason` and `usage`; warn on truncation; support
+      `max_completion_tokens`.
+- [ ] Store size/mtime in the manifest and hash only when they change; add
+      `sync --rehash`.
+- [ ] Stream directory discovery instead of sorting the whole tree.
+- [ ] Add `--source-type` and `--language` filters to `ask`/`search`.
+- [ ] Add `--snippets` (`_formatted` crop/highlight) to `search`.
+- [ ] Fix the vacuous chunking assertion; add `generate_answer` success test.
+
+## Phase 7 — Verification
+
+- [ ] `uv lock`, `uv sync --locked`.
+- [ ] `ruff check`, `ruff format --check`, full pytest suite.
+- [ ] Final README pass and summary.
+
+## Deferred (with rationale)
+
+- MMR/reranking: the roadmap says “consider once the eval harness exists”.
+  The harness lands in Phase 2, but a meaningful reranker needs a labelled
+  baseline from the real library. Documented as the next step after recording
+  one.
+- OCR, local embedders, tagging, file watching: explicitly out of scope in the
+  README.

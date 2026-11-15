@@ -103,7 +103,23 @@ certificate to a user-readable location. The bundle path is exported as
 `./injest.py ~/Knowledge` is shorthand for `./injest.py sync ~/Knowledge`.
 
 `init` is infrastructure configuration: it is the only command that changes
-index settings (which can trigger a full reindex). `sync` only writes documents.
+index settings. `sync` only writes documents.
+
+`init` requires Meilisearch 1.11 or newer. That release added
+`documentTemplateMaxBytes`. Older servers keep the default cap of 400 bytes, so
+the embedder sees a prefix of each chunk instead of the chunk. `init` refuses
+to continue when the server reports an older version.
+
+`init` sets that cap to at least 4,096 bytes (or `chunk_size + 1024`, whichever
+is larger) and raises `faceting.maxValuesPerFacet` from 100 to 1,000. One
+thousand is a raised cap, not an unbounded source list. `ask.py sources` warns
+when the returned list hits it.
+
+Changing `documentTemplateMaxBytes` makes Meilisearch regenerate embeddings for
+existing documents. That can take a while and costs embedding-provider calls.
+After pulling this change, run `init`, then `sync` the library. `sync` alone
+does not apply settings, and it does not re-upload files whose content hash is
+unchanged.
 
 ## Querying
 
@@ -186,7 +202,9 @@ Other properties:
 Searchable: `title`, `section`, `content`. Filterable: `source_id`,
 `source_type`, `source_path`, `language`, `chunk_index`. The embedding document
 template is `Title / Section / Content` only, so paths and metadata are not sent
-to the embedding provider.
+to the embedding provider. The rendered template is embedded up to 4,096 bytes,
+or `chunk_size + 1024` if that is larger. Meilisearch's own default is 400
+bytes, which drops most of a chunk.
 
 Extraction details:
 
@@ -220,6 +238,15 @@ collisions, shortened documents, deleted files, extraction failures, failed
 tasks with retry, dry runs, manifest verification, and `ask.py`'s retrieval,
 evidence selection, source resolution and citation validation. Meilisearch and
 OpenAI are replaced by in-memory fakes; no server or credentials are needed.
+
+An opt-in check against a real server is marked `integration` and is excluded
+from the default run. It catches server defaults the fakes cannot model, such
+as `documentTemplateMaxBytes`. Set `MEILI_INTEGRATION_URL` (and
+`MEILI_INTEGRATION_KEY` if the server requires one) and run:
+
+```sh
+pytest -m integration
+```
 
 ## Migrating from the previous script
 

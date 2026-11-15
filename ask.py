@@ -448,7 +448,11 @@ def list_sources(index, *, assumed_facet_limit: int = 100) -> tuple[list[str], b
     facet_limit = assumed_facet_limit
     try:
         settings = index.get_settings()
-        configured = settings.get("maxValuesPerFacet")
+        faceting = settings.get("faceting") or {}
+        configured = faceting.get("maxValuesPerFacet")
+        if not isinstance(configured, int):
+            # Older responses exposed the setting at the top level.
+            configured = settings.get("maxValuesPerFacet")
         if isinstance(configured, int) and configured > 0:
             facet_limit = configured
     except Exception:  # noqa: BLE001, S110 - diagnostics only; keep the default

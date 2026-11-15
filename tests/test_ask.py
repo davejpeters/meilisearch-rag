@@ -318,11 +318,24 @@ class TestListSources:
 
     def test_reports_truncation_from_max_values_per_facet(self):
         facets = {f"file{i}.md": 1 for i in range(100)}
-        index = FakeIndex(facets={"source_path": facets}, settings={"maxValuesPerFacet": 100})
+        index = FakeIndex(
+            facets={"source_path": facets},
+            settings={"faceting": {"maxValuesPerFacet": 100}},
+        )
 
         sources, truncated = ask.list_sources(index)
 
         assert len(sources) == 100
+        assert truncated is True
+
+    def test_accepts_legacy_top_level_facet_setting(self):
+        facets = {f"file{i}.md": 1 for i in range(3)}
+        index = FakeIndex(
+            facets={"source_path": facets}, settings={"maxValuesPerFacet": 3}
+        )
+
+        _, truncated = ask.list_sources(index)
+
         assert truncated is True
 
 

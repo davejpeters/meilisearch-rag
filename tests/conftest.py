@@ -49,6 +49,9 @@ class FakeClient:
             raise FakeApiError(f"Index `{name}` not found.", code="index_not_found")
         return FakeIndex(self, name)
 
+    def get_version(self):
+        return {"pkgVersion": "1.11.0"}
+
     def create_index(self, name: str, options: dict | None = None):
         if name in self.indexes:
             raise FakeApiError("index already exists", code="index_already_exists")
@@ -128,6 +131,7 @@ class FakeIndex:
         return {
             "embedders": {"openai": {"model": "text-embedding-3-small"}},
             "filterableAttributes": list(FILTERABLE_ATTRIBUTES),
+            "faceting": {"maxValuesPerFacet": 1000},
         }
 
     def search(self, query: str, opt_params: dict | None = None):

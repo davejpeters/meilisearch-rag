@@ -189,6 +189,7 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
 def cmd_init(args: argparse.Namespace) -> int:
     settings = replace(settings_from_args(args), api_key=meili_api_key(args.api_key))
     client = meili.build_client(settings)
+    meili.ensure_server_version(client)
 
     if args.recreate:
         if not args.yes:
