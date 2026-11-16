@@ -10,7 +10,26 @@ jobs:
       matrix:
         python-version: ["3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v4
+      - name: Configure SSH for Gitea
+        run: |
+            mkdir -p ~/.ssh
+            cat > ~/.ssh/config <<'EOF'
+            Host git.omarchy
+              HostName git.omarchy
+              Port 2222
+              User git
+              StrictHostKeyChecking yes
+            EOF
+            echo "$CI_SSH_KEY" > ~/.ssh/id_ed25519
+            chmod 600 ~/.ssh/config
+              
+      - name: Check out code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ssh-key: ${{ secrets.CI_SSH_KEY }}
+          ssh-known-hosts: ${{ secrets.CI_KNOWN_HOSTS }}
+
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
