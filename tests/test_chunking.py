@@ -3,14 +3,44 @@ from __future__ import annotations
 from itertools import pairwise
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from kb.chunking import (
+    _merge_tiny_tail,
+    _tail,
     chunk_blocks,
     chunk_text,
     normalize_text,
     split_paragraphs,
     validate_chunking,
 )
+
+_WORDS = st.text(alphabet="abcdefghijklmnopqrstuvwxyz", min_size=1, max_size=12)
+_PROSE = st.lists(_WORDS, min_size=1, max_size=40).map(" ".join)
+
+
+@given(text=_PROSE, chunk_size=st.integers(50, 300), overlap=st.integers(0, 40))
+@settings(max_examples=60, deadline=None)
+def test_property_every_chunk_fits_the_budget(text, chunk_size, overlap):
+    chunks = chunk_text(text, chunk_size=chunk_size, overlap=overlap)
+
+    assert all(len(chunk) <= chunk_size for chunk in chunks)
+
+
+@given(text=_PROSE, chunk_size=st.integers(50, 300), overlap=st.integers(0, 40))
+@settings(max_examples=60, deadline=None)
+def test_property_chunks_cover_the_input_once_overlap_is_removed(text, chunk_size, overlap):
+    chunks = chunk_text(text, chunk_size=chunk_size, overlap=overlap)
+
+    reconstructed = [chunks[0]]
+    for previous, current in pairwise(chunks):
+        prefix = _tail(previous, overlap)
+        if prefix and current.startswith(prefix):
+            current = current[len(prefix) :]
+        reconstructed.append(current)
+
+    assert " ".join(" ".join(reconstructed).split()) == " ".join(text.split())
 
 
 def test_rejects_overlap_equal_to_chunk_size():
@@ -68,17 +98,40 @@ def test_does_not_split_words():
     text = " ".join(["antidisestablishmentarianism"] * 60)
     chunks = chunk_text(text, chunk_size=100, overlap=10)
     for chunk in chunks:
-        assert "antidisestablishmentarianism" in chunk or chunk.strip()
         assert all(word == "antidisestablishmentarianism" for word in chunk.split())
 
 
-def test_merges_tiny_trailing_chunk():
-    # 3,099 characters with a 1,500/200 budget leaves a 99-character tail,
-    # which must not be embedded on its own.
+def test_tiny_tail_is_not_merged_past_the_budget():
+    chunks = chunk_blocks(["A" * 740, "B" * 740, "C" * 100], chunk_size=1500, overlap=200)
+
+    assert len(chunks) == 2
+    assert all(len(chunk) <= 1500 for chunk in chunks)
+    assert chunks[-1].endswith("C" * 100)
+
+
+def test_tiny_tail_is_left_alone_when_merging_would_exceed_the_budget():
+    # 3,099 characters with a 1,500/200 budget leaves a 99-character tail.
+    # Merging it would produce a 1,600-character chunk, so it stays separate.
     text = " ".join(["word"] * 620)
     chunks = chunk_text(text, chunk_size=1500, overlap=200)
-    assert len(chunks) == 2
-    assert min(len(chunk) for chunk in chunks) > 1500 * 0.25
+
+    assert len(chunks) == 3
+    assert all(len(chunk) <= 1500 for chunk in chunks)
+    assert len(chunks[-1]) < 1500 * 0.25
+
+
+def test_merge_helper_merges_only_when_the_result_fits():
+    chunks = ["A" * 500, "B" * 100]
+    _merge_tiny_tail(chunks, 1500, 200, 0.25)
+
+    assert chunks == ["A" * 500 + "\n\n" + "B" * 100]
+
+
+def test_merge_helper_refuses_an_oversized_result():
+    chunks = ["A" * 1400, "B" * 200]
+    _merge_tiny_tail(chunks, 1500, 0, 0.25)
+
+    assert chunks == ["A" * 1400, "B" * 200]
 
 
 def test_overlap_is_bounded_and_present():
