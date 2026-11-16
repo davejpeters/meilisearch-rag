@@ -9,6 +9,8 @@ status  Show what the local manifest says has been indexed.
 verify  Compare the manifest with the actual Meilisearch index.
 
 ``injest.py ~/Knowledge`` is accepted as shorthand for ``injest.py sync ~/Knowledge``.
+Options may precede the command: ``injest.py --dry-run ~/Knowledge`` is the
+same sync invocation.
 """
 
 from __future__ import annotations
@@ -38,7 +40,86 @@ from kb.config import (
 )
 from kb.sync import run_sync, status_report, verify
 
-COMMANDS = ("init", "sync", "status", "verify")
+
+def _command_names(parser: argparse.ArgumentParser) -> set[str]:
+    """Return the subcommand names the parser defines."""
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return set(action.choices)
+    return set()
+
+
+def _option_arities(parser: argparse.ArgumentParser) -> dict[str, int]:
+    """Map every option string to how many following tokens it consumes.
+
+    Derived from the parser rather than maintained by hand, so a new option
+    cannot drift out of sync with argv rewriting. Common options live on the
+    subparsers, so the walk has to visit them too.
+    """
+    arities: dict[str, int] = {}
+    seen: set[int] = set()
+    stack = [parser]
+    while stack:
+        current = stack.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        for action in current._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                stack.extend(action.choices.values())
+                continue
+            if not action.option_strings:
+                continue
+            if action.nargs == 0:
+                arity = 0
+            elif isinstance(action.nargs, int):
+                arity = action.nargs
+            else:
+                arity = 1
+            for option in action.option_strings:
+                arities[option] = arity
+    return arities
+
+
+def _find_command(argv: list[str], commands: set[str], arities: dict[str, int]) -> int | None:
+    """Return the index of the first real command token, skipping option values."""
+    index = 0
+    while index < len(argv):
+        token = argv[index]
+        if token in commands:
+            return index
+        if token == "--":
+            return None  # everything after this is positional
+        if token.startswith("-") and token != "-":
+            if "=" in token and token.startswith("--"):
+                consumes = 0
+            else:
+                consumes = arities.get(token, 0)
+            index += 1 + consumes
+            continue
+        index += 1
+    return None
+
+
+def _normalise_argv(argv: list[str], parser: argparse.ArgumentParser) -> list[str]:
+    """Insert or move the subcommand so options may precede it.
+
+    ``injest.py --url X sync DIR`` and ``injest.py --dry-run DIR`` both become
+    the sync invocation they obviously mean, while a subcommand in position 0
+    is left untouched.
+    """
+    argv = list(argv)
+    if argv and argv[0] in ("-h", "--help"):
+        return argv  # show top-level help, not help for an implied command
+
+    commands = _command_names(parser)
+    index = _find_command(argv, commands, _option_arities(parser))
+    if index is None:
+        return ["sync", *argv]
+    if index == 0:
+        return argv
+    # `argparse` wants the command before its options.
+    return [argv[index], *argv[:index], *argv[index + 1 :]]
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -106,6 +187,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--reindex",
         action="store_true",
         help="re-extract every source even if its content is unchanged",
+    )
+    sync_parser.add_argument(
+        "--rehash",
+        action="store_true",
+        help="hash every source even when its size and mtime are unchanged",
     )
     sync_parser.add_argument(
         "--chunk-size",
@@ -232,12 +318,19 @@ def cmd_sync(args: argparse.Namespace) -> int:
             client=None,
             dry_run=True,
             reindex=args.reindex,
+            rehash=args.rehash,
         )
         return 0 if stats.failed == 0 else 1
 
     settings = replace(settings, api_key=meili_api_key(args.api_key))
     client = meili.build_client(settings)
-    stats = run_sync(settings, args.docs_folder, client=client, reindex=args.reindex)
+    stats = run_sync(
+        settings,
+        args.docs_folder,
+        client=client,
+        reindex=args.reindex,
+        rehash=args.rehash,
+    )
     return 0 if stats.failed == 0 else 1
 
 
@@ -252,11 +345,10 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    argv = list(sys.argv[1:] if argv is None else argv)
-    if argv and argv[0] not in COMMANDS and not argv[0].startswith("-"):
-        argv.insert(0, "sync")  # backwards compatibility with the old CLI
+    parser = build_parser()
+    argv = _normalise_argv(sys.argv[1:] if argv is None else argv, parser)
 
-    args = build_parser().parse_args(argv)
+    args = parser.parse_args(argv)
 
     try:
         return args.handler(args)
