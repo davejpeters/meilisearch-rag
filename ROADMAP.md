@@ -309,43 +309,45 @@ reformat.
 
 ---
 
-## Phase 5 — CLI dispatch `[ ]`
+## Phase 5 — CLI dispatch `[x]`
 
-`ask.py` prepends `ask` only when **no** argument is a subcommand name.
-`./ask.py what is search` fails with `invalid choice: 'what'`. The quoted
-form works, which hides the bug.
+`ask.py` used to prepend `ask` only when **no** argument was a subcommand
+name, so `./ask.py what is search` failed with `invalid choice: 'what'`.
+`injest.py` inserted `sync` only when `argv[0]` was not a flag, so
+`./injest.py --dry-run ~/Knowledge` failed while `./injest.py ~/Knowledge`
+worked.
 
-`injest.py` inserts `sync` only when `argv[0]` is not a flag.
-`./injest.py --dry-run ~/Knowledge` fails because the flag precedes the
-folder. `./injest.py ~/Knowledge` works.
+### Landed
 
-### Shape
-
-- `ask.py`: the first token decides. If it is not a subcommand, `-h`, or
-  `--help`, prepend `ask`. Delete the `any(arg in SUBCOMMANDS)` clause.
-  `./ask.py search …` and `./ask.py --list-sources` keep working.
-- `injest.py`: insert `sync` when no command token is present, including
-  when options come first. Derive option arity from the parser (options
-  that take a value consume the next token). `--url X sync DIR` must still
-  parse as sync. Do not keep a hand-written list of flags next to the
-  parser; it will drift.
-- Tests for both helpers, including `what is search` and
-  `--dry-run <folder>`.
+- `[x]` `ask.py`: `_normalise_argv` looks only at the first token. It
+      rewrites `--list-sources` to `sources`, leaves a leading subcommand or
+      `-h`/`--help` alone, and otherwise prepends `ask`. The
+      `any(arg in SUBCOMMANDS)` scan is gone.
+- `[x]` `injest.py`: `_command_names`, `_option_arities`, and
+      `_find_command` derive the behaviour from the parser instead of a
+      hand-maintained flag list. `_normalise_argv` prepends `sync` when no
+      command token is present and moves a command found after its options
+      to the front, so `--url X sync DIR` parses as sync.
+- `[x]` Tests cover both helpers, `./ask.py what is search`,
+      `./injest.py --dry-run <folder>`, `--url X sync DIR`, and the
+      ambiguous `--url sync DIR`, where `sync` is the option value.
+- `[x]` `injest.py -h` and `--help` still show the top-level parser.
 
 ### Done when
 
-Those two invocations exit 0 in tests (dry-run / fake index), and a
-subcommand in position 0 is never rewritten.
+- `[x]` `ask.main(["what", "is", "search"])` reaches the `ask` handler.
+- `[x]` `injest.main(["--dry-run", folder])` exits 0 without a manifest.
+- `[x]` A subcommand in position 0 is never rewritten.
 
 ---
 
-## Phase 6 — Correctness, security, performance `[ ]`
+## Phase 6 — Correctness, security, performance `[x]`
 
 Independent items. One commit each. None of them change the retrieval
 number except the filters, which should be measured with Phase 2 if they
 land after it.
 
-### Chunk budget `[ ]`
+### Chunk budget `[x]`
 
 `_merge_tiny_tail` can exceed `chunk_size`
 (`chunk_blocks(["A"*740, "B"*740, "C"*100], 1500, 200)` → one 1,584-character
@@ -355,7 +357,12 @@ overlap < `chunk_size`, and concatenating chunks with overlap removed
 covers the input blocks. Fix `test_does_not_split_words`: the
 `or chunk.strip()` disjunct is always true.
 
-### Secrets and errors `[ ]`
+Landed: `_merge_tiny_tail` leaves the tail separate when merging would
+exceed `chunk_size`. Hypothesis properties cover the budget and
+overlap-free coverage, and `test_does_not_split_words` no longer has the
+always-true `or chunk.strip()` disjunct.
+
+### Secrets and errors `[x]`
 
 - `load_secret`: a whitespace-only env var falls through to `pass`. Today
   `"   "` is returned stripped as `""` only when the value is falsy after
@@ -371,7 +378,13 @@ covers the input blocks. Fix `test_does_not_split_words`: the
   stub; do not commit a real encrypted document unless it is tiny and
   generated in the test.
 
-### Extraction fidelity `[ ]`
+Landed: `load_secret` strips the env value and treats an empty result as
+missing, so `"   "` falls through to `pass`. `meili_api_key` and
+`openai_api_key` warn on stderr when a CLI value is used. Encrypted PDFs
+raise an `ExtractionError` that names encryption before any text
+extraction; the test generates a tiny encrypted PDF at runtime.
+
+### Extraction fidelity `[x]`
 
 - EPUB tables are flattened into one block per cell: `_HTML_BLOCK_TAGS`
   includes `td`/`th` but not `table`/`tr`, so row and column boundaries are
@@ -388,7 +401,13 @@ covers the input blocks. Fix `test_does_not_split_words`: the
 - `normalize_text` collapses runs of horizontal whitespace in PDF prose. Do
   not apply it to blocks known to be code or tables.
 
-### Prompt and generation `[ ]`
+Landed: `EXTRACTION_VERSION` is 2, so the next sync re-extracts every
+source. EPUB tables become pipe-delimited rows in one block, Markdown code
+and pipe tables have regression tests, and PDF extraction uses
+`split_layout_paragraphs`, which preserves horizontal spacing instead of
+running `normalize_text` over code and aligned text.
+
+### Prompt and generation `[x]`
 
 - `build_messages` inserts passage text raw inside `<passage>`. A document
   containing `</passage>` breaks out of the wrapper. Escape the closing
@@ -403,7 +422,14 @@ covers the input blocks. Fix `test_does_not_split_words`: the
   the choice in the function. Add a success-path test; only the failure
   path is covered today.
 
-### Sync cost `[ ]`
+Landed: prompt boundaries carry a per-request nonce
+(`<passages-…>` / `<passage-… id="S1">`), and a nonce that appears in
+content is defused with a zero-width character. `Answer` records
+`finish_reason` and token usage; `finish_reason=length` warns about
+truncation. The token limit is `max_completion_tokens` for o-series and
+GPT-5 models and `max_tokens` otherwise, never both.
+
+### Sync cost `[x]`
 
 - Manifest stores `size` and `mtime_ns`. Hash a file only when either
   differs from the stored value, or when `--rehash` is set. A fingerprint
@@ -414,13 +440,25 @@ covers the input blocks. Fix `test_does_not_split_words`: the
   test depends on order, but do not materialize `rglob` into a list first
   if the tree is large. Measure before adding a clever cache.
 
-### Retrieval UX `[ ]`
+Landed: the manifest stores nullable `size` and `mtime_ns` (migrated with
+`ALTER TABLE`), an unchanged size and mtime reuse the stored hash, and
+`sync --rehash` forces hashing. `discover_files` streams `os.walk`, sorts
+one directory at a time, and skips hidden paths and symlinks.
+
+### Retrieval UX `[x]`
 
 - `--source-type` and `--language` on `ask` and `search`. Both fields are
   already filterable. Reject unknown values the same way `--source` rejects
   an unknown path.
 - `search --snippets` prints `_formatted` crop/highlight when the server
   returns it, and falls back to the current full-text view when it does not.
+
+Landed: `--source-type` and `--language` work on `ask`, `search` and
+`eval`; values resolve exactly or case-insensitively against the index
+facets and unknown values are rejected. `search --snippets` requests
+`attributesToCrop` / `attributesToHighlight` and prints
+`_formatted.content`, falling back to full text. These are filter/UX
+additions, not a measured retrieval change.
 
 ### Done when
 

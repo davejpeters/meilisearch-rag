@@ -54,32 +54,33 @@ The live index is initialized and synced; commit the baseline with its cases.
 - [x] Add `.github/workflows/ci.yml`: `uv sync --locked`, lint, format check,
       tests on 3.12/3.13.
 
-## Phase 5 — CLI dispatch (ROADMAP Phase 5)
+## Phase 5 — CLI dispatch (ROADMAP Phase 5) `[x]`
 
-- [ ] `ask.py`: only the first token decides whether `ask` is implied; add a
+- [x] `ask.py`: only the first token decides whether `ask` is implied; added a
       test for `ask.py what is search`.
-- [ ] `injest.py`: insert `sync` when options precede the folder, using known
-      option arity so `--url X sync DIR` still works.
-- [ ] Tests for both dispatch helpers.
+- [x] `injest.py`: insert `sync` when options precede the folder, using option
+      arity derived from the parser, so `--url X sync DIR` still works.
+- [x] Tests for both dispatch helpers, including the ambiguous
+      `--url sync DIR` case.
 
-## Phase 6 — Correctness, security and performance
+## Phase 6 — Correctness, security and performance `[x]`
 
-- [ ] Cap `_merge_tiny_tail` so chunks never exceed `chunk_size`; add
+- [x] Cap `_merge_tiny_tail` so chunks never exceed `chunk_size`; add
       Hypothesis property tests.
-- [ ] `load_secret`: whitespace-only env var falls through to `pass`.
-- [ ] Warn when `--api-key` is used (shell history/process list exposure).
-- [ ] Report encrypted PDFs as encrypted, not as scanned.
-- [ ] Escape passage/passages delimiters in prompt content.
-- [ ] Capture `finish_reason` and `usage`; warn on truncation; support
+- [x] `load_secret`: whitespace-only env var falls through to `pass`.
+- [x] Warn when `--api-key` is used (shell history/process list exposure).
+- [x] Report encrypted PDFs as encrypted, not as scanned.
+- [x] Escape passage/passages delimiters in prompt content.
+- [x] Capture `finish_reason` and `usage`; warn on truncation; support
       `max_completion_tokens`.
-- [ ] Store size/mtime in the manifest and hash only when they change; add
+- [x] Store size/mtime in the manifest and hash only when they change; add
       `sync --rehash`.
-- [ ] Stream directory discovery instead of sorting the whole tree.
-- [ ] Add `--source-type` and `--language` filters to `ask`/`search`.
-- [ ] Add `--snippets` (`_formatted` crop/highlight) to `search`.
-- [ ] Preserve table/code fidelity: EPUB tables as rows, PDF layout where
+- [x] Stream directory discovery instead of sorting the whole tree.
+- [x] Add `--source-type` and `--language` filters to `ask`/`search`.
+- [x] Add `--snippets` (`_formatted` crop/highlight) to `search`.
+- [x] Preserve table/code fidelity: EPUB tables as rows, PDF layout where
       possible, and no prose normalization inside preformatted blocks.
-- [ ] Fix the vacuous chunking assertion; add `generate_answer` success test.
+- [x] Fix the vacuous chunking assertion; add `generate_answer` success test.
 
 ## Phase 7 — Verification
 

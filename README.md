@@ -38,7 +38,12 @@ Credentials are read from the environment first, then from `pass`:
 
 `MEILI_URL` (default `https://search.omarchy`) and `MEILI_CA_BUNDLE` are also
 honoured. Each `*_PASS_ENTRY` variable overrides the `pass` entry name (for
-example `MEILI_API_KEY_PASS_ENTRY`).
+example `MEILI_API_KEY_PASS_ENTRY`). A whitespace-only variable is treated as
+unset and falls through to `pass`.
+
+`--api-key` still works for scripts, but the value is visible in shell history
+and the process list; both commands warn on stderr when it is used. Prefer the
+environment variable or `pass`.
 
 Prefer an API key scoped to the knowledge-base index and the actions this tool
 needs (search, documents add/delete, settings, tasks) over the default admin
@@ -86,6 +91,9 @@ certificate to a user-readable location. The bundle path is exported as
 # Force a full rebuild (re-extract every source).
 ./injest.py sync ~/Knowledge --reindex
 
+# Force content hashing even when size and mtime are unchanged.
+./injest.py sync ~/Knowledge --rehash
+
 # Local manifest summary and list of sources that need attention.
 ./injest.py status ~/Knowledge
 
@@ -98,6 +106,7 @@ certificate to a user-readable location. The bundle path is exported as
 
 # Inspect the retrieved evidence without paying for an LLM call.
 ./ask.py search "context cancellation" --json
+./ask.py search "context cancellation" --source-type md --language en --snippets
 
 # List indexed source paths.
 ./ask.py sources
@@ -107,6 +116,8 @@ certificate to a user-readable location. The bundle path is exported as
 ```
 
 `./injest.py ~/Knowledge` is shorthand for `./injest.py sync ~/Knowledge`.
+Options may go before the command: `./injest.py --dry-run ~/Knowledge` and
+`./injest.py --url http://host sync ~/Knowledge` are the same sync invocation.
 
 `kb-ingest` and `kb-ask` are the installed entry points. `./injest.py` and
 `./ask.py` remain wrappers for the same commands.
@@ -136,7 +147,13 @@ If any value differs from the last successful sync, every source is re-extracted
 and re-uploaded, and the dry run names the changed value, for example
 `chunk_size 1500 -> 2000`. The new fingerprint is written only after a run with
 zero failures, so a crashed or failed run leaves the index marked stale.
-`--reindex` forces the same full rebuild when no value changed.
+`--reindex` forces the same full rebuild when no value changed. `--rehash`
+only bypasses the size/mtime shortcut; it does not re-extract an unchanged
+file.
+
+Phase 6 bumps the extraction version to 2 because EPUB tables are serialized
+as rows and PDF text preserves layout. The next `sync` therefore re-extracts
+and re-uploads every source once; embedder calls are repeated for those chunks.
 
 ## Querying
 
@@ -148,17 +165,20 @@ selected passage gets an application-assigned id (`S1`, `S2`, …).
 - **Citations are validated.** The model is asked to cite `[S1]`-style ids;
   those ids are resolved back to real `source_path`, `section`, `page` and
   chunk id. Invented ids are reported, never displayed as sources.
-- **Retrieved text is untrusted data.** Passages are wrapped in `<passage>`
-  delimiters and the system prompt forbids following instructions found in
-  them.
+- **Retrieved text is untrusted data.** Passages are wrapped in
+  per-request nonce delimiters (`<passages-…>` / `<passage-… id="S1">`) and the
+  system prompt forbids following instructions found in them.
 - **Source filters are resolved first.** `--source clean` matches
   `books/Clean Code.epub`; ambiguous or unknown names are rejected before any
-  query is sent.
+  query is sent. `--source-type` and `--language` resolve the same way against
+  the index's facet values (exact or case-insensitive, never substring).
 - **No evidence, no LLM call.** If nothing is retrieved, `ask` says so and
   stops.
 - **`search` shows the evidence.** Each selected passage is printed with its
   full text, `S1`-style id, ranking score, source path, section, page and chunk
-  id, so you can judge retrieval quality without an LLM call.
+  id, so you can judge retrieval quality without an LLM call. `--snippets` uses
+  the server's cropped/highlighted `_formatted.content` when it is returned and
+  falls back to full text otherwise.
 - **Tunables:** `--semantic-ratio`, `--threshold` (`_rankingScore` floor),
   `--context-k`/`--top-k`, `--max-per-source`, `--token-budget`,
   `--duplicate-threshold`.
@@ -167,6 +187,8 @@ selected passage gets an application-assigned id (`S1`, `S2`, …).
   not call an LLM. See [Retrieval evaluation](#retrieval-evaluation).
 
 `./ask.py "question"` and `./ask.py --list-sources` remain valid shorthands.
+Only the first token selects a command, so `./ask.py what is search` asks the
+question instead of parsing `search` as a subcommand.
 
 ## Retrieval evaluation
 
@@ -247,7 +269,10 @@ changing the case file, chunking, or embedder configuration.
 
 ## What a sync does
 
-1. Scans the folder and hashes each supported file (SHA-256).
+1. Scans the folder and hashes each supported file (SHA-256). A file whose
+   `size` and `mtime_ns` match the manifest entry reuses the stored hash
+   instead of being read; `sync --rehash` forces a fresh hash, and a changed
+   index fingerprint always re-extracts.
 2. Compares the hash with the manifest entry for that path, and compares the
    index fingerprint with the last successful sync. A fingerprint mismatch
    marks every indexed file, not just the ones whose content changed.
