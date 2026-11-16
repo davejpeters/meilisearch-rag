@@ -23,7 +23,9 @@ CREATE TABLE IF NOT EXISTS sources (
     chunk_count INTEGER NOT NULL DEFAULT 0,
     last_indexed_at TEXT,
     status TEXT NOT NULL,
-    error TEXT
+    error TEXT,
+    size INTEGER,
+    mtime_ns INTEGER
 );
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
@@ -46,6 +48,8 @@ class SourceRecord:
     last_indexed_at: str | None
     status: str
     error: str | None
+    size: int | None = None
+    mtime_ns: int | None = None
 
 
 class Manifest:
@@ -61,6 +65,7 @@ class Manifest:
         self._connection.row_factory = sqlite3.Row
         self._connection.execute("PRAGMA journal_mode=WAL")
         self._connection.executescript(SCHEMA)
+        self._migrate()
         self._connection.commit()
         return self
 
@@ -74,6 +79,14 @@ class Manifest:
         if self._connection is None:
             raise RuntimeError("Manifest used outside of a 'with' block")
         return self._connection
+
+    def _migrate(self) -> None:
+        """Add columns introduced after the first manifest schema."""
+        columns = {row["name"] for row in self.connection.execute("PRAGMA table_info(sources)")}
+        if "size" not in columns:
+            self.connection.execute("ALTER TABLE sources ADD COLUMN size INTEGER")
+        if "mtime_ns" not in columns:
+            self.connection.execute("ALTER TABLE sources ADD COLUMN mtime_ns INTEGER")
 
     def records(self) -> dict[str, SourceRecord]:
         rows = self.connection.execute("SELECT * FROM sources").fetchall()
@@ -91,13 +104,15 @@ class Manifest:
         content_hash: str,
         extraction_version: int,
         chunk_count: int,
+        size: int | None = None,
+        mtime_ns: int | None = None,
     ) -> None:
         self.connection.execute(
             """
             INSERT INTO sources (
                 source_id, path, content_hash, extraction_version,
-                chunk_count, last_indexed_at, status, error
-            ) VALUES (?, ?, ?, ?, ?, ?, 'indexed', NULL)
+                chunk_count, last_indexed_at, status, error, size, mtime_ns
+            ) VALUES (?, ?, ?, ?, ?, ?, 'indexed', NULL, ?, ?)
             ON CONFLICT(path) DO UPDATE SET
                 source_id = excluded.source_id,
                 content_hash = excluded.content_hash,
@@ -105,7 +120,9 @@ class Manifest:
                 chunk_count = excluded.chunk_count,
                 last_indexed_at = excluded.last_indexed_at,
                 status = 'indexed',
-                error = NULL
+                error = NULL,
+                size = excluded.size,
+                mtime_ns = excluded.mtime_ns
             """,
             (
                 source_id,
@@ -114,6 +131,8 @@ class Manifest:
                 extraction_version,
                 chunk_count,
                 utc_now(),
+                size,
+                mtime_ns,
             ),
         )
         self.connection.commit()
@@ -180,4 +199,6 @@ def _to_record(row: sqlite3.Row) -> SourceRecord:
         last_indexed_at=row["last_indexed_at"],
         status=row["status"],
         error=row["error"],
+        size=row["size"],
+        mtime_ns=row["mtime_ns"],
     )
