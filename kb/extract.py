@@ -14,6 +14,7 @@ keeps the previously indexed version.
 from __future__ import annotations
 
 import hashlib
+import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,11 +25,11 @@ from bs4 import BeautifulSoup
 from ebooklib import epub
 from markdown_it import MarkdownIt
 
-from .chunking import chunk_blocks, split_paragraphs
+from .chunking import chunk_blocks, split_layout_paragraphs
 
 #: Bump when extraction or chunking output changes. Files whose manifest entry
 #: was written by an older version are re-extracted on the next sync.
-EXTRACTION_VERSION = 1
+EXTRACTION_VERSION = 2
 
 SUPPORTED_EXTENSIONS = {".pdf", ".epub", ".md"}
 
@@ -53,6 +54,7 @@ _HTML_BLOCK_TAGS = (
     "li",
     "blockquote",
     "pre",
+    "table",
     "dd",
     "dt",
     "td",
@@ -109,14 +111,25 @@ def hash_file(path: Path, block_size: int = 1024 * 1024) -> str:
 
 
 def discover_files(root: Path):
-    """Yield supported files in deterministic order, skipping hidden paths."""
-    for path in sorted(root.rglob("*")):
-        if not path.is_file() or path.is_symlink():
-            continue
-        rel = path.relative_to(root)
-        if any(part.startswith(".") for part in rel.parts):
-            continue
-        yield path
+    """Yield supported files deterministically, skipping hidden paths.
+
+    The walk is streamed: only one directory listing is sorted at a time, so a
+    large tree is never materialized as a single sorted list.
+    """
+    for current, dirnames, filenames in os.walk(root):
+        current_path = Path(current)
+        dirnames[:] = sorted(
+            name
+            for name in dirnames
+            if not name.startswith(".") and not (current_path / name).is_symlink()
+        )
+        for name in sorted(filenames):
+            if name.startswith("."):
+                continue
+            path = current_path / name
+            if path.is_symlink() or not path.is_file():
+                continue
+            yield path
 
 
 def extract(path: Path, rel_path: str, *, encoding: str | None = None) -> ExtractedDocument:
@@ -191,6 +204,10 @@ def extract_pdf(path: Path, rel_path: str) -> ExtractedDocument:
     total_chars = 0
 
     with pymupdf.open(str(path)) as pdf:
+        if pdf.is_encrypted:
+            raise ExtractionError(
+                f"{path.name}: PDF is encrypted; remove the password before indexing"
+            )
         metadata = pdf.metadata or {}
         page_count = pdf.page_count
         for page_number, page in enumerate(pdf, start=1):
@@ -202,7 +219,7 @@ def extract_pdf(path: Path, rel_path: str) -> ExtractedDocument:
                     f"page {page_number} has only {chars} extractable characters "
                     "(scanned or image-only page?)"
                 )
-            blocks = split_paragraphs(text)
+            blocks = split_layout_paragraphs(text)
             if blocks:
                 sections.append(
                     Section(title=f"Page {page_number}", blocks=blocks, page=page_number)
@@ -315,6 +332,8 @@ def _html_blocks(soup: BeautifulSoup) -> list[str]:
             continue
         if element.name == "pre":
             text = element.get_text("\n", strip=False).strip("\n")
+        elif element.name == "table":
+            text = _serialize_table(element)
         else:
             text = element.get_text(" ", strip=True)
         if text.strip():
@@ -326,6 +345,18 @@ def _html_blocks(soup: BeautifulSoup) -> list[str]:
     # Fallback for documents made only of bare text/divs.
     text = soup.get_text("\n", strip=True)
     return [line.strip() for line in text.split("\n") if line.strip()]
+
+
+def _serialize_table(table) -> str:
+    """Render a table as pipe-delimited rows so columns survive chunking."""
+    rows: list[str] = []
+    for row in table.find_all("tr"):
+        cells = [cell.get_text(" ", strip=True) for cell in row.find_all(["th", "td"])]
+        if any(cells):
+            rows.append("| " + " | ".join(cells) + " |")
+    if rows:
+        return "\n".join(rows)
+    return table.get_text(" ", strip=True)
 
 
 # --------------------------------------------------------------------------- #
