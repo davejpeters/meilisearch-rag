@@ -54,6 +54,23 @@ def split_paragraphs(text: str) -> list[str]:
     ]
 
 
+def split_layout_paragraphs(text: str) -> list[str]:
+    """Split text into paragraph blocks without collapsing alignment.
+
+    Use this for sources whose whitespace carries meaning, such as PDF tables
+    and indented code. Internal spaces, tabs, and indentation are preserved;
+    only the blank lines that separate blocks are consumed.
+    """
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = text.replace("\u00a0", " ").replace("\u200b", "").replace("\ufeff", "")
+    blocks: list[str] = []
+    for block in _PARAGRAPH_SPLIT.split(text):
+        block = block.strip("\n").rstrip()
+        if block.strip():
+            blocks.append(block)
+    return blocks
+
+
 def chunk_text(
     text: str,
     chunk_size: int = DEFAULT_CHUNK_SIZE,
@@ -206,5 +223,11 @@ def _merge_tiny_tail(
         chunks.pop()
         return
 
-    chunks[-2] = f"{previous}\n\n{last}"
+    merged = f"{previous}\n\n{last}"
+    if len(merged) > chunk_size:
+        # Merging would break the budget; a short final chunk is the lesser
+        # problem. Leave it in place rather than emitting an oversized chunk.
+        return
+
+    chunks[-2] = merged
     chunks.pop()
