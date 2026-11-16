@@ -1,3 +1,5 @@
-{"query": "How does Go schedule goroutines?", "expected_sources": ["Effective_Concurrency_in_Go--Burak_Serdar.pdf"]}
-{"query": "What is a goroutine leak?", "expected_sources": ["Effective_Concurrency_in_Go--Burak_Serdar.pdf"], "expected_chunk_ids": ["cb4cd3f5e539b0a941c286bad9420d68-00323", "3c07afc495795a665d66df68564b4216-00374"]}
-{"query": "context cancellation", "expected_sources": ["The_Go_Programming_Language.pdf"], "source": "The_Go_Programming_Language.pdf"}
+{"query": "What are embeddings?", "expected_sources": ["A_Simple_Guide_to_Retrieval_Augmented_Generation--Abhinav_Kimothi.pdf"]}
+{"query": "When to use a vector store", "expected_sources": ["Agents/Generative_AI_with_LangChain--Ben_Auffarth-Leonid_Kuligin.pdf"], "expected_chunk_ids": ["8b2257d9f979f0d9e8ed621af54e8e44-00485", "aa126f0dbfb10665fc6cadba3ae6b090-00268"]}
+{"query": "chunking documents", "expected_sources": ["Agents/Building_Applications_with_AI_Agents--Michael_Albada.pdf"], "source": "Agents/Building_Applications_with_AI_Agents--Michael_Albada.pdf"}
+{"query": "Langchain text splitter", "expected_sources": ["Agents/Generative_AI_with_LangChain--Ben_Auffarth-Leonid_Kuligin.pdf", "Agents/AI_Agent_in_Action--Micheal_Lanham.pdf", "A_Simple_Guide_to_Retrieval_Augmented_Generation--Abhinav_Kimothi.pdf"], "expected_chunk_ids": ["8b2257d9f979f0d9e8ed621af54e8e44-00240", "57812add0ffffdc588d75a58a9731457-00384", "393a0f1a3f933c2fbc9f8cf3bca70fd2-00091", "8b2257d9f979f0d9e8ed621af54e8e44-00241"]}
+

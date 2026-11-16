@@ -1,0 +1,156 @@
+{
+  "k": 20,
+  "candidate_k": 20,
+  "semantic_ratio": 0.5,
+  "ranking_threshold": null,
+  "aggregate": {
+    "retrieval": {
+      "recall": 1.0,
+      "mrr": 1.0,
+      "ndcg": 0.9644592653591326
+    },
+    "selected": {
+      "recall": 1.0,
+      "mrr": 1.0,
+      "ndcg": 0.9791546234364303
+    }
+  },
+  "cases": [
+    {
+      "query": "What are embeddings?",
+      "source": null,
+      "retrieval": {
+        "recall": 1.0,
+        "mrr": 1.0,
+        "ndcg": 1.0
+      },
+      "selected": {
+        "recall": 1.0,
+        "mrr": 1.0,
+        "ndcg": 1.0
+      },
+      "by_label": {
+        "sources": {
+          "retrieval": {
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "selected": {
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          }
+        }
+      }
+    },
+    {
+      "query": "When to use a vector store",
+      "source": null,
+      "retrieval": {
+        "recall": 1.0,
+        "mrr": 1.0,
+        "ndcg": 0.9251724527673773
+      },
+      "selected": {
+        "recall": 1.0,
+        "mrr": 1.0,
+        "ndcg": 0.9251724527673773
+      },
+      "by_label": {
+        "sources": {
+          "retrieval": {
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "selected": {
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          }
+        },
+        "chunks": {
+          "retrieval": {
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 0.8503449055347546
+          },
+          "selected": {
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 0.8503449055347546
+          }
+        }
+      }
+    },
+    {
+      "query": "chunking documents",
+      "source": "Agents/Building_Applications_with_AI_Agents--Michael_Albada.pdf",
+      "retrieval": {
+        "recall": 1.0,
+        "mrr": 1.0,
+        "ndcg": 1.0
+      },
+      "selected": {
+        "recall": 1.0,
+        "mrr": 1.0,
+        "ndcg": 1.0
+      },
+      "by_label": {
+        "sources": {
+          "retrieval": {
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "selected": {
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          }
+        }
+      }
+    },
+    {
+      "query": "Langchain text splitter",
+      "source": null,
+      "retrieval": {
+        "recall": 1.0,
+        "mrr": 1.0,
+        "ndcg": 0.9326646086691535
+      },
+      "selected": {
+        "recall": 1.0,
+        "mrr": 1.0,
+        "ndcg": 0.9914460409783439
+      },
+      "by_label": {
+        "sources": {
+          "retrieval": {
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "selected": {
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          }
+        },
+        "chunks": {
+          "retrieval": {
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 0.865329217338307
+          },
+          "selected": {
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 0.9828920819566879
+          }
+        }
+      }
+    }
+  ]
+}
