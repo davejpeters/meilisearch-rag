@@ -79,7 +79,9 @@ def test_init_wires_index_creation_and_settings(monkeypatch):
     calls: dict[str, object] = {}
     monkeypatch.setattr(injest, "meili_api_key", lambda value=None: "meili-key")
     monkeypatch.setattr(injest, "openai_api_key", lambda value=None: "openai-key")
-    monkeypatch.setattr(injest.meili, "build_client", lambda settings: calls.setdefault("client", settings))
+    monkeypatch.setattr(
+        injest.meili, "build_client", lambda settings: calls.setdefault("client", settings)
+    )
     monkeypatch.setattr(
         injest.meili,
         "ensure_index",

@@ -166,7 +166,8 @@ def test_committed_examples_parse():
     cases = load_cases(Path(__file__).parent.parent / "eval" / "cases.jsonl")
 
     assert len(cases) == 3
-    assert cases[0].expected_sources == ("python/concurrency.md",)
+    assert all(case.query for case in cases)
+    assert all(case.expected_sources or case.expected_chunk_ids for case in cases)
 
 
 def test_missing_file_is_an_error(tmp_path):

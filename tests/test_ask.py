@@ -54,8 +54,7 @@ class FakeIndex:
 class TestQuoteFilterValue:
     def test_escapes_quotes(self):
         assert (
-            ask.quote_filter_value('The "Complete" Guide.epub')
-            == '"The \\"Complete\\" Guide.epub"'
+            ask.quote_filter_value('The "Complete" Guide.epub') == '"The \\"Complete\\" Guide.epub"'
         )
 
     def test_escapes_backslashes_before_quotes(self):
@@ -187,19 +186,13 @@ class TestSelectPassages:
         assert [p.source for p in selected] == ["a.md", "c.md"]
 
     def test_context_k_limits_selection(self):
-        candidates = [
-            make_passage(f"{i}.md", f"content {i}", 1.0 - i / 10) for i in range(10)
-        ]
-        selected, _ = ask.select_passages(
-            candidates, ask.SearchConfig(candidate_k=10, context_k=3)
-        )
+        candidates = [make_passage(f"{i}.md", f"content {i}", 1.0 - i / 10) for i in range(10)]
+        selected, _ = ask.select_passages(candidates, ask.SearchConfig(candidate_k=10, context_k=3))
         assert len(selected) == 3
 
     def test_page_survives_selection(self):
         candidates = [make_passage("a.pdf", "some page text", 0.9, page=42)]
-        selected, _ = ask.select_passages(
-            candidates, ask.SearchConfig(candidate_k=5, context_k=5)
-        )
+        selected, _ = ask.select_passages(candidates, ask.SearchConfig(candidate_k=5, context_k=5))
         assert selected[0].page == 42
 
 
@@ -253,9 +246,7 @@ class TestRetrieval:
 
     def test_missing_source_path_falls_back_to_unknown(self):
         index = FakeIndex([{"id": "1", "section": "S", "content": "text"}])
-        result = ask.retrieve(
-            index, "q", ask.SearchConfig(candidate_k=5, context_k=3)
-        )
+        result = ask.retrieve(index, "q", ask.SearchConfig(candidate_k=5, context_k=3))
         assert result.passages[0].source == "Unknown"
 
     def test_source_filter_uses_source_path(self):
@@ -330,9 +321,7 @@ class TestListSources:
 
     def test_accepts_legacy_top_level_facet_setting(self):
         facets = {f"file{i}.md": 1 for i in range(3)}
-        index = FakeIndex(
-            facets={"source_path": facets}, settings={"maxValuesPerFacet": 3}
-        )
+        index = FakeIndex(facets={"source_path": facets}, settings={"maxValuesPerFacet": 3})
 
         _, truncated = ask.list_sources(index)
 
@@ -378,9 +367,7 @@ class TestFormatPassages:
     def test_includes_passage_text_and_metadata(self):
         passages = [
             ask.Passage("S1", "c1", "a.md", "Intro", "alpha body", score=0.9),
-            ask.Passage(
-                "S2", "c2", "b.pdf", "Body", "line one\nline two", page=7, score=0.5
-            ),
+            ask.Passage("S2", "c2", "b.pdf", "Body", "line one\nline two", page=7, score=0.5),
         ]
         output = ask.format_passages(passages)
 

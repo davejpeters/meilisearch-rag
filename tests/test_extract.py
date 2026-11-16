@@ -43,11 +43,7 @@ def test_markdown_preserves_heading_hierarchy(tmp_path):
 def test_markdown_keeps_code_fences_intact(tmp_path):
     path = tmp_path / "code.md"
     path.write_text(
-        "# Code\n\n"
-        "```python\n"
-        "def connect():\n\n"
-        "    return create_connection()\n"
-        "```\n",
+        "# Code\n\n```python\ndef connect():\n\n    return create_connection()\n```\n",
         encoding="utf-8",
     )
 
@@ -198,7 +194,9 @@ def test_source_ids_differ_for_equal_filenames_in_different_directories():
 
 def test_chunk_ids_are_unique_per_source(tmp_path):
     path = tmp_path / "doc.md"
-    path.write_text("# Doc\n\n" + "\n\n".join(f"Paragraph {i}." for i in range(20)), encoding="utf-8")
+    path.write_text(
+        "# Doc\n\n" + "\n\n".join(f"Paragraph {i}." for i in range(20)), encoding="utf-8"
+    )
     document = extract_markdown(path, "Python/doc.md")
 
     records = build_documents(document, chunk_size=80, overlap=10)

@@ -260,9 +260,7 @@ def test_chunk_size_change_reindexes_unchanged_files(library, tmp_path, client):
     run_sync(make_settings(tmp_path), library, client=client)
     before = [document["content"] for document in client.source_documents("a.md")]
 
-    stats = run_sync(
-        make_settings(tmp_path, chunk_size=400), library, client=client
-    )
+    stats = run_sync(make_settings(tmp_path, chunk_size=400), library, client=client)
 
     after = [document["content"] for document in client.source_documents("a.md")]
     assert stats.modified == 1
@@ -277,9 +275,7 @@ def test_fingerprint_is_compared_as_parsed_json_not_text(library, tmp_path, clie
     run_sync(settings, library, client=client)
     with Manifest(settings.manifest) as manifest:
         fingerprint = json.loads(manifest.get_meta(FINGERPRINT_META_KEY))
-        manifest.set_meta(
-            FINGERPRINT_META_KEY, json.dumps(fingerprint, indent=2)
-        )
+        manifest.set_meta(FINGERPRINT_META_KEY, json.dumps(fingerprint, indent=2))
 
     stats = run_sync(settings, library, client=client)
 
@@ -287,16 +283,12 @@ def test_fingerprint_is_compared_as_parsed_json_not_text(library, tmp_path, clie
     assert stats.chunks_uploaded == 0
 
 
-def test_missing_fingerprint_reindexes_even_when_content_is_unchanged(
-    library, tmp_path, client
-):
+def test_missing_fingerprint_reindexes_even_when_content_is_unchanged(library, tmp_path, client):
     write_markdown(library / "a.md")
     settings = make_settings(tmp_path)
     run_sync(settings, library, client=client)
     with Manifest(settings.manifest) as manifest:
-        manifest.connection.execute(
-            "DELETE FROM meta WHERE key = ?", (FINGERPRINT_META_KEY,)
-        )
+        manifest.connection.execute("DELETE FROM meta WHERE key = ?", (FINGERPRINT_META_KEY,))
         manifest.connection.commit()
 
     stats = run_sync(settings, library, client=client)
@@ -341,9 +333,7 @@ def test_reindex_forces_a_reupload_without_content_changes(library, tmp_path, cl
     assert client.wait_calls > wait_calls
 
 
-def test_dry_run_reports_fingerprint_change_and_writes_nothing(
-    library, tmp_path, client, capsys
-):
+def test_dry_run_reports_fingerprint_change_and_writes_nothing(library, tmp_path, client, capsys):
     write_markdown(library / "a.md")
     settings = make_settings(tmp_path)
     run_sync(settings, library, client=client)

@@ -59,9 +59,7 @@ def test_server_accepts_embedding_and_facet_settings():
             applied["embedders"]["integration"]["documentTemplateMaxBytes"]
             == meili.DOCUMENT_TEMPLATE_MAX_BYTES
         )
-        assert (
-            applied["faceting"]["maxValuesPerFacet"] == meili.MAX_VALUES_PER_FACET
-        )
+        assert applied["faceting"]["maxValuesPerFacet"] == meili.MAX_VALUES_PER_FACET
     finally:
         task = client.delete_index(index_name)
         meili.wait_for_task(client, task, timeout_ms=settings.timeout_ms, label="delete")

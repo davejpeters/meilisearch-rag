@@ -13,9 +13,7 @@ from meilisearch.errors import MeilisearchApiError, MeilisearchError
 
 from kb.meili import FILTERABLE_ATTRIBUTES
 
-_FILTER_PATTERN = re.compile(
-    r'source_id = "([0-9a-f]+)"(?: AND chunk_index >= (\d+))?'
-)
+_FILTER_PATTERN = re.compile(r'source_id = "([0-9a-f]+)"(?: AND chunk_index >= (\d+))?')
 
 
 class FakeApiError(MeilisearchApiError):
@@ -80,9 +78,7 @@ class FakeClient:
             self.applied.append(("add", len(payload)))
         elif operation == "delete":
             matching = [
-                key
-                for key, document in self.documents.items()
-                if _matches(document, payload)
+                key for key, document in self.documents.items() if _matches(document, payload)
             ]
             for key in matching:
                 del self.documents[key]
@@ -123,9 +119,7 @@ class FakeIndex:
         return self.client._enqueue("delete", filter)
 
     def get_stats(self):
-        return SimpleNamespace(
-            number_of_documents=len(self.client.documents), is_indexing=False
-        )
+        return SimpleNamespace(number_of_documents=len(self.client.documents), is_indexing=False)
 
     def get_settings(self):
         return {
