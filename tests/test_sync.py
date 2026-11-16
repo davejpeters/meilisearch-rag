@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import json
+import os
+import sqlite3
 
 import pytest
 
+import kb.sync as sync_module
 from kb.config import Settings
 from kb.extract import source_id
 from kb.manifest import Manifest
@@ -83,6 +86,90 @@ def test_second_sync_does_nothing_for_unchanged_files(library, tmp_path, client)
     assert stats.unchanged == 1
     assert stats.chunks_uploaded == 0
     assert client.wait_calls == wait_calls
+
+
+def test_manifest_records_size_and_mtime(library, tmp_path, client):
+    path = library / "a.md"
+    write_markdown(path)
+    settings = make_settings(tmp_path)
+
+    run_sync(settings, library, client=client)
+
+    stat = path.stat()
+    with Manifest(settings.manifest) as manifest:
+        record = manifest.get("a.md")
+    assert record.size == stat.st_size
+    assert record.mtime_ns == stat.st_mtime_ns
+
+
+def test_unchanged_file_is_not_hashed_again(library, tmp_path, client, monkeypatch):
+    write_markdown(library / "a.md")
+    settings = make_settings(tmp_path)
+    calls = []
+    real_hash_file = sync_module.hash_file
+
+    def counting_hash(path):
+        calls.append(path)
+        return real_hash_file(path)
+
+    monkeypatch.setattr(sync_module, "hash_file", counting_hash)
+    run_sync(settings, library, client=client)
+    assert len(calls) == 1
+
+    calls.clear()
+    stats = run_sync(settings, library, client=client)
+
+    assert stats.unchanged == 1
+    assert calls == []
+
+
+def test_same_size_and_mtime_change_needs_rehash(library, tmp_path, client):
+    path = library / "a.md"
+    path.write_text("# Doc\n\nAAAA\n", encoding="utf-8")
+    settings = make_settings(tmp_path)
+    run_sync(settings, library, client=client)
+    stat = path.stat()
+
+    path.write_text("# Doc\n\nBBBB\n", encoding="utf-8")
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+
+    stats = run_sync(settings, library, client=client)
+    assert stats.unchanged == 1
+    assert "BBBB" not in client.source_documents("a.md")[0]["content"]
+
+    stats = run_sync(settings, library, client=client, rehash=True)
+    assert stats.modified == 1
+    assert "BBBB" in client.source_documents("a.md")[0]["content"]
+
+
+def test_old_manifest_is_migrated_with_size_and_mtime_columns(tmp_path):
+    path = tmp_path / "manifest.sqlite"
+    connection = sqlite3.connect(path)
+    connection.executescript(
+        """
+        CREATE TABLE sources (
+            source_id TEXT PRIMARY KEY,
+            path TEXT NOT NULL UNIQUE,
+            content_hash TEXT NOT NULL,
+            extraction_version INTEGER NOT NULL,
+            chunk_count INTEGER NOT NULL DEFAULT 0,
+            last_indexed_at TEXT,
+            status TEXT NOT NULL,
+            error TEXT
+        );
+        CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        INSERT INTO sources VALUES ('abc', 'a.md', 'hash', 1, 2, NULL, 'indexed', NULL);
+        """
+    )
+    connection.commit()
+    connection.close()
+
+    with Manifest(path) as manifest:
+        record = manifest.get("a.md")
+
+    assert record.size is None
+    assert record.mtime_ns is None
+    assert record.content_hash == "hash"
 
 
 def test_shortened_document_removes_stale_tail(library, tmp_path, client):
