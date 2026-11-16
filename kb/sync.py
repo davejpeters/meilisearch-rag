@@ -16,6 +16,7 @@ Rules enforced here:
 from __future__ import annotations
 
 import json
+import os
 import sys
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -182,11 +183,13 @@ def build_plan(
     max_file_bytes: int,
     *,
     stale: bool = False,
+    rehash: bool = False,
 ) -> tuple[list[FilePlan], list[SourceRecord]]:
     """Compare the filesystem with the manifest without changing anything.
 
     ``stale`` means the index fingerprint changed, so an otherwise unchanged
-    file still has to be re-extracted under the new configuration.
+    file still has to be re-extracted under the new configuration. ``rehash``
+    forces content hashing even when size and mtime match.
     """
     plans: list[FilePlan] = []
 
@@ -207,11 +210,12 @@ def build_plan(
             continue
 
         try:
-            size = path.stat().st_size
+            stat = path.stat()
         except OSError as exc:
             plans.append(FilePlan(path, rel_path, "error", record, reason=str(exc)))
             continue
 
+        size = stat.st_size
         if size > max_file_bytes:
             plans.append(
                 FilePlan(
@@ -224,11 +228,23 @@ def build_plan(
             )
             continue
 
-        try:
-            content_hash = hash_file(path)
-        except OSError as exc:
-            plans.append(FilePlan(path, rel_path, "error", record, reason=str(exc)))
-            continue
+        needs_hash = (
+            rehash
+            or stale
+            or record is None
+            or record.size != size
+            or record.mtime_ns != stat.st_mtime_ns
+        )
+        if needs_hash:
+            try:
+                content_hash = hash_file(path)
+            except OSError as exc:
+                plans.append(FilePlan(path, rel_path, "error", record, reason=str(exc)))
+                continue
+        else:
+            # Size and mtime match: trust the stored hash rather than reading
+            # the whole file. `--rehash` and a stale fingerprint bypass this.
+            content_hash = record.content_hash
 
         action = classify(record, content_hash, stale=stale)
         reason = None
@@ -255,6 +271,7 @@ def run_sync(
     client,
     dry_run: bool = False,
     reindex: bool = False,
+    rehash: bool = False,
 ) -> SyncStats:
     root = Path(root).expanduser().resolve()
     if not root.is_dir():
@@ -282,7 +299,13 @@ def run_sync(
         stale = bool(changes) or reindex
 
         records = manifest.records()
-        plans, deleted = build_plan(root, records, settings.max_file_bytes, stale=stale)
+        plans, deleted = build_plan(
+            root,
+            records,
+            settings.max_file_bytes,
+            stale=stale,
+            rehash=rehash,
+        )
 
         for plan in plans:
             if plan.action == "new":
@@ -357,7 +380,7 @@ def _sync_one(
 ) -> None:
     old_count = plan.record.chunk_count if plan.record else 0
     try:
-        document = _extract_stable(plan.path, plan.rel_path, settings.encoding)
+        document, stat = _extract_stable(plan.path, plan.rel_path, settings.encoding)
         for warning in document.warnings:
             _error(f"{plan.rel_path}: {warning}")
 
@@ -397,6 +420,8 @@ def _sync_one(
             content_hash=plan.content_hash or "",
             extraction_version=EXTRACTION_VERSION,
             chunk_count=len(documents),
+            size=stat.st_size,
+            mtime_ns=stat.st_mtime_ns,
         )
         print(f"  indexed {plan.rel_path} ({len(documents)} chunks)")
 
@@ -412,14 +437,16 @@ def _sync_one(
         _error(f"{plan.rel_path}: {exc}")
 
 
-def _extract_stable(path: Path, rel_path: str, encoding: str | None) -> ExtractedDocument:
+def _extract_stable(
+    path: Path, rel_path: str, encoding: str | None
+) -> tuple[ExtractedDocument, os.stat_result]:
     """Extract only if the file does not change while it is being read."""
     before = path.stat()
     document = extract(path, rel_path, encoding=encoding)
     after = path.stat()
     if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
         raise ExtractionError("file changed while it was being read; will retry next run")
-    return document
+    return document, after
 
 
 def status_report(settings: Settings, root: Path) -> int:
