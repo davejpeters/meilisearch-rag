@@ -1,7 +1,28 @@
 [project]
 name = "meilisearch-rag"
 version = "0.1.0"
+description = "Ingest PDFs, EPUBs and Markdown into Meilisearch and query them with hybrid retrieval."
+readme = "README.md"
 requires-python = ">=3.12"
+dependencies = [
+    "beautifulsoup4>=4.12",
+    "ebooklib>=0.18",
+    "markdown-it-py>=3.0",
+    "meilisearch>=0.43,<0.44",
+    "openai>=1.40",
+    "pymupdf>=1.24",
+]
+
+[project.scripts]
+kb-ingest = "injest:main"
+kb-ask = "ask:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+only-include = ["kb", "ask.py", "injest.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -13,12 +34,10 @@ markers = [
 
 [dependency-groups]
 dev = [
-    "beautifulsoup4>=4.12",
-    "ebooklib>=0.18",
-    "markdown-it-py>=3.0",
-    "meilisearch>=0.43,<0.44",
-    "openai>=1.40",
-    "pymupdf>=1.24",
+    "hypothesis>=6",
     "pytest>=8",
     "ruff>=0.6",
 ]
+
+[tool.ruff]
+line-length = 100
