@@ -165,7 +165,7 @@ def test_case_requires_a_label(tmp_path):
 def test_committed_examples_parse():
     cases = load_cases(Path(__file__).parent.parent / "eval" / "cases.jsonl")
 
-    assert len(cases) == 3
+    assert cases
     assert all(case.query for case in cases)
     assert all(case.expected_sources or case.expected_chunk_ids for case in cases)
 

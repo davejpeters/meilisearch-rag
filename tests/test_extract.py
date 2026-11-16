@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import pymupdf
 import pytest
+from bs4 import BeautifulSoup
 from ebooklib import epub
 
 from kb.extract import (
     ExtractionError,
+    _html_blocks,
     build_documents,
+    discover_files,
     extract_epub,
     extract_markdown,
     extract_pdf,
@@ -50,6 +53,37 @@ def test_markdown_keeps_code_fences_intact(tmp_path):
     document = extract_markdown(path, "code.md")
 
     assert document.sections[0].blocks == ["def connect():\n\n    return create_connection()"]
+
+
+def test_markdown_code_indentation_survives_chunking(tmp_path):
+    path = tmp_path / "code.md"
+    path.write_text(
+        "# Code\n\n```python\ndef connect():\n    return create_connection()\n```\n",
+        encoding="utf-8",
+    )
+
+    document = extract_markdown(path, "code.md")
+    records = build_documents(document, chunk_size=500, overlap=0)
+
+    assert "    return create_connection()" in records[0]["content"]
+
+
+def test_markdown_pipe_table_stays_one_block(tmp_path):
+    path = tmp_path / "table.md"
+    path.write_text(
+        "# Table\n\n"
+        "| Name | Type | Default |\n"
+        "| --- | --- | --- |\n"
+        "| ratio | float | 0.5 |\n"
+        "| k | int | 20 |\n",
+        encoding="utf-8",
+    )
+
+    document = extract_markdown(path, "table.md")
+
+    assert document.sections[0].blocks == [
+        "| Name | Type | Default |\n| --- | --- | --- |\n| ratio | float | 0.5 |\n| k | int | 20 |"
+    ]
 
 
 def test_markdown_rejects_invalid_utf8_by_default(tmp_path):
@@ -109,6 +143,46 @@ def test_pdf_without_text_reports_ocr_requirement(tmp_path):
 
     with pytest.raises(ExtractionError, match="scanned PDF"):
         extract_pdf(path, "scanned.pdf")
+
+
+def test_pdf_layout_is_not_collapsed(tmp_path):
+    path = tmp_path / "layout.pdf"
+    lines = [
+        "Name        Value       Notes",
+        "ratio       0.5         semantic weight",
+        "k           20          candidates",
+        "    return create_connection()",
+        "This prose line makes the page long enough to be trusted.",
+    ]
+    pdf = pymupdf.open()
+    page = pdf.new_page()
+    for index, line in enumerate(lines):
+        page.insert_text((72, 72 + index * 16), line, fontname="cour", fontsize=11)
+    pdf.save(str(path))
+    pdf.close()
+
+    document = extract_pdf(path, "layout.pdf")
+    text = "\n".join(block for section in document.sections for block in section.blocks)
+
+    assert "Name        Value" in text
+    assert "    return create_connection()" in text
+
+
+def test_encrypted_pdf_is_reported_as_encrypted(tmp_path):
+    path = tmp_path / "secret.pdf"
+    pdf = pymupdf.open()
+    page = pdf.new_page()
+    page.insert_text((72, 72), "Secret content. " * 10)
+    pdf.save(
+        str(path),
+        encryption=pymupdf.PDF_ENCRYPT_AES_256,
+        user_pw="password",
+        owner_pw="password",
+    )
+    pdf.close()
+
+    with pytest.raises(ExtractionError, match="encrypted"):
+        extract_pdf(path, "secret.pdf")
 
 
 # --------------------------------------------------------------------------- #
@@ -175,6 +249,12 @@ def test_epub_uses_heading_not_html_title(tmp_path):
     assert document.sections[0].title == "The Real Title"
 
 
+def test_epub_table_is_serialized_as_rows():
+    html = "<table><tr><th>Name</th><th>Value</th></tr><tr><td>ratio</td><td>0.5</td></tr></table>"
+
+    assert _html_blocks(BeautifulSoup(html, "html.parser")) == ["| Name | Value |\n| ratio | 0.5 |"]
+
+
 def test_broken_epub_raises_extraction_error(tmp_path):
     path = tmp_path / "broken.epub"
     path.write_bytes(b"not a zip file")
@@ -190,6 +270,20 @@ def test_broken_epub_raises_extraction_error(tmp_path):
 
 def test_source_ids_differ_for_equal_filenames_in_different_directories():
     assert source_id("Python/introduction.md") != source_id("Go/introduction.md")
+
+
+def test_discover_files_streams_stable_supported_paths_and_skips_hidden(tmp_path):
+    (tmp_path / "a.md").write_text("# A\n", encoding="utf-8")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "b.pdf").write_bytes(b"%PDF")
+    (tmp_path / ".hidden").mkdir()
+    (tmp_path / ".hidden" / "c.md").write_text("# C\n", encoding="utf-8")
+    (tmp_path / ".dot.md").write_text("# Dot\n", encoding="utf-8")
+    (tmp_path / "link.md").symlink_to(tmp_path / "a.md")
+
+    found = [path.relative_to(tmp_path).as_posix() for path in discover_files(tmp_path)]
+
+    assert found == ["a.md", "sub/b.pdf"]
 
 
 def test_chunk_ids_are_unique_per_source(tmp_path):
