@@ -9,26 +9,40 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.12", "3.13"]
+    env:
+      GIT_SSL_CAINFO: /tmp/gitea-ca.crt
+      NODE_EXTRA_CA_CERTS: /tmp/gitea-ca.crt
+
     steps:
-      - name: Configure SSH for Gitea
+      - name: Configure internal CA
+        env:
+          GITEA_CA_CERT_BASE64: ${{ secrets.CA_CERT }}
         run: |
-            mkdir -p ~/.ssh
-            cat > ~/.ssh/config <<'EOF'
-            Host git.omarchy
-              HostName git.omarchy
-              Port 2222
-              User git
-              StrictHostKeyChecking yes
-            EOF
-            echo "$CI_SSH_KEY" > ~/.ssh/id_ed25519
-            chmod 600 ~/.ssh/config
+          set -eu
+
+          printf '%s' "$GITEA_CA_CERT_BASE64" \
+            | base64 -d > /tmp/gitea-ca.crt
+
+          chmod 644 /tmp/gitea-ca.crt
+
+          # Verify the certificate is valid
+          openssl x509 \
+            -in /tmp/gitea-ca.crt \
+            -noout -subject -issuer
+
+      - name: Verify Gitea HTTPS
+        env:
+          RENOVATE_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
+        run: |
+          curl --fail --show-error --silent \
+            --cacert /tmp/gitea-ca.crt \
+            -H "Authorization: token $RENOVATE_TOKEN" \
+            https://git.omarchy/api/v1/user
               
       - name: Check out code
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          ssh-key: ${{ secrets.CI_SSH_KEY }}
-          ssh-known-hosts: ${{ secrets.CI_KNOWN_HOSTS }}
 
 
       - name: Install uv
