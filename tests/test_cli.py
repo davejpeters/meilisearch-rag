@@ -4,7 +4,52 @@ from types import SimpleNamespace
 
 import pytest
 
-from injest import build_parser, main, settings_from_args
+from injest import (
+    _command_names,
+    _normalise_argv,
+    _option_arities,
+    build_parser,
+    main,
+    settings_from_args,
+)
+
+
+def test_command_names_come_from_the_parser():
+    assert _command_names(build_parser()) == {"init", "sync", "status", "verify"}
+
+
+def test_option_arities_come_from_the_parser():
+    arities = _option_arities(build_parser())
+
+    assert arities["--dry-run"] == 0
+    assert arities["--reindex"] == 0
+    assert arities["--yes"] == 0
+    assert arities["--url"] == 1
+    assert arities["--chunk-size"] == 1
+    assert arities["--manifest"] == 1
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["/tmp/library"], ["sync", "/tmp/library"]),
+        (["--dry-run", "/tmp/library"], ["sync", "--dry-run", "/tmp/library"]),
+        (
+            ["--url", "http://meili.test", "sync", "/tmp/library"],
+            ["sync", "--url", "http://meili.test", "/tmp/library"],
+        ),
+        (
+            ["--url", "status", "sync", "/tmp/library"],
+            ["sync", "--url", "status", "/tmp/library"],
+        ),
+        (["--url", "sync", "/tmp/library"], ["sync", "--url", "sync", "/tmp/library"]),
+        (["sync", "/tmp/library"], ["sync", "/tmp/library"]),
+        (["--help"], ["--help"]),
+        ([], ["sync"]),
+    ],
+)
+def test_normalise_argv_inserts_or_moves_the_command(argv, expected):
+    assert _normalise_argv(argv, build_parser()) == expected
 
 
 def test_init_settings_do_not_require_a_manifest_option():
@@ -58,19 +103,50 @@ def test_legacy_invocation_without_subcommand_is_a_dry_run(tmp_path):
     assert not (tmp_path / ".kb-ingest").exists()
 
 
+def test_dry_run_flag_before_folder_is_still_a_sync(tmp_path):
+    (tmp_path / "doc.md").write_text("# Doc\n\nSome content.\n", encoding="utf-8")
+
+    assert main(["--dry-run", str(tmp_path)]) == 0
+    assert not (tmp_path / ".kb-ingest").exists()
+
+
+def test_options_before_the_command_are_kept_with_it(tmp_path):
+    (tmp_path / "doc.md").write_text("# Doc\n\nSome content.\n", encoding="utf-8")
+
+    argv = ["--url", "http://meilisearch.test", "sync", str(tmp_path), "--dry-run"]
+
+    assert main(argv) == 0
+    assert not (tmp_path / ".kb-ingest").exists()
+
+
 def test_sync_reindex_flag_is_forwarded(tmp_path, monkeypatch):
     import injest
 
     calls: dict[str, object] = {}
 
-    def fake_run_sync(settings, root, *, client, dry_run=False, reindex=False):
-        calls.update(client=client, dry_run=dry_run, reindex=reindex)
+    def fake_run_sync(settings, root, *, client, dry_run=False, reindex=False, rehash=False):
+        calls.update(client=client, dry_run=dry_run, reindex=reindex, rehash=rehash)
         return SimpleNamespace(failed=0)
 
     monkeypatch.setattr(injest, "run_sync", fake_run_sync)
 
     assert main(["sync", str(tmp_path), "--reindex", "--dry-run"]) == 0
-    assert calls == {"client": None, "dry_run": True, "reindex": True}
+    assert calls == {"client": None, "dry_run": True, "reindex": True, "rehash": False}
+
+
+def test_sync_rehash_flag_is_forwarded(tmp_path, monkeypatch):
+    import injest
+
+    calls: dict[str, object] = {}
+
+    def fake_run_sync(settings, root, *, client, dry_run=False, reindex=False, rehash=False):
+        calls.update(client=client, dry_run=dry_run, reindex=reindex, rehash=rehash)
+        return SimpleNamespace(failed=0)
+
+    monkeypatch.setattr(injest, "run_sync", fake_run_sync)
+
+    assert main(["sync", str(tmp_path), "--rehash", "--dry-run"]) == 0
+    assert calls == {"client": None, "dry_run": True, "reindex": False, "rehash": True}
 
 
 def test_init_wires_index_creation_and_settings(monkeypatch):
