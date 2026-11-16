@@ -16,17 +16,17 @@ files -> extraction (sections/blocks) -> chunking -> normalized records
 
 ## Setup
 
-Requires Python 3.11+.
+Requires Python 3.12+.
 
 ```sh
-uv venv .venv
-uv pip install -r requirements.txt
+uv sync --locked
 ```
 
-For the test suite:
+That installs the runtime dependencies and the development tools. For a
+runtime-only environment:
 
 ```sh
-uv pip install -r requirements-dev.txt
+uv sync --locked --no-dev
 ```
 
 Credentials are read from the environment first, then from `pass`:
@@ -108,6 +108,9 @@ certificate to a user-readable location. The bundle path is exported as
 
 `./injest.py ~/Knowledge` is shorthand for `./injest.py sync ~/Knowledge`.
 
+`kb-ingest` and `kb-ask` are the installed entry points. `./injest.py` and
+`./ask.py` remain wrappers for the same commands.
+
 `init` is infrastructure configuration: it is the only command that changes
 index settings. `sync` only writes documents.
 
@@ -177,9 +180,11 @@ the same search `ask` already runs:
   selection threw away. It is not the number to tune the embedder against.
 
 ```sh
-./ask.py eval --cases eval/cases.jsonl
-./ask.py eval --cases eval/cases.jsonl --json --k 10
+./ask.py eval --index ai --cases eval/cases.jsonl
+./ask.py eval --index ai --cases eval/cases.jsonl --json --k 10
 ```
+
+The examples use the `ai` index; pass `--index` to match your deployment.
 
 A low score is a measurement, not an error. The command exits non-zero only
 when the case file is missing, empty, or malformed, or when a `--source`
@@ -220,21 +225,25 @@ is `1 / rank` of the first relevant hit, else 0, and is not cut off by `k`.
 `nDCG@k` uses binary gains and a log2 discount, divided by the ideal ranking.
 A repeated hit of the same label counts once.
 
-The committed `eval/cases.jsonl` is a format example. Replace those paths
-with values from `./ask.py sources`, and replace placeholder chunk ids,
-before trusting a number.
+`eval/cases.jsonl` holds the labels used by `eval/baseline.json`. Keep them
+together: if you edit a query, path, or chunk id, re-run the eval and replace
+the baseline.
 
 ### Baseline
 
-No baseline has been recorded. Do not record one until `init` has regenerated
-embeddings, or the number describes the old 400-byte template cap. After the
-example cases have been replaced with labels from the real library:
+`eval/baseline.json` is a snapshot of one library and one index configuration.
+Record it only after `init` has regenerated embeddings and the case file has
+labels from the real library:
 
 ```sh
-./ask.py eval --cases eval/cases.jsonl --json > eval/baseline.json
+./ask.py eval --index ai --cases eval/cases.jsonl --json > eval/baseline.json
 ```
 
-Do not commit a baseline produced from the example cases.
+Commit the case file with the baseline; a number without its labels is not
+reproducible.
+
+The baseline in the repository belongs to the `ai` index. Regenerate it after
+changing the case file, chunking, or embedder configuration.
 
 ## What a sync does
 
@@ -321,7 +330,7 @@ re-extracts the library instead of leaving the old chunks in place;
 ## Tests
 
 ```sh
-.venv/bin/python -m pytest
+uv run pytest
 ```
 
 The suite covers chunking invariants, Markdown/EPUB/PDF extraction, ID
