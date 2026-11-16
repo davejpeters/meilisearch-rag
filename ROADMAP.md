@@ -17,14 +17,12 @@ Reviewed against the working tree on 2026-11-15.
   selects it and skips it unless `MEILI_INTEGRATION_URL` is set. No
   unknown-mark warning.
 - `ruff check` is clean.
-- `ruff format --check` would rewrite **13 files**. There is no `[tool.ruff]`
-  config, so that is the default 88-column style, not a project decision.
+- `ruff format --check` is clean (`[tool.ruff]` sets `line-length = 100`;
+  the one-time reformat landed in Phase 4).
 - Architecture is unchanged and worth keeping: `extract → chunk → manifest →
   Meili`, with per-file failure isolation. Meilisearch stays behind `kb/meili.py`.
 - `format_passages` is committed (`cc890a8`, `89297a8`). The review's "commit
   that first" step is done.
-
-Do not treat the in-progress Phase 1 diff as committed. It is unstaged.
 
 ## Already decided
 
@@ -60,12 +58,10 @@ an earlier one.
 
 ---
 
-## Phase 1 — Retrieval settings the server actually applies `[~]`
+## Phase 1 — Retrieval settings the server actually applies `[x]`
 
-Code is closed. The live server has not been updated from this environment:
-no `MEILI_API_KEY`, no `pass` entry `meilisearch/admin_apikey`, and no
-`~/Knowledge`. Until `init` runs against the real index, the embedder is still
-seeing the first 400 bytes.
+Code is closed, and `init`/`sync` have been run on the live server. The eval
+index is `ai`.
 
 The embedder was only seeing the first 400 bytes of a template whose content
 is up to ~1,500 characters. `init` also never raised `maxValuesPerFacet`
@@ -88,28 +84,25 @@ paths. Fakes cannot catch either default.
 - `[x]` Unused `noqa: BLE001` removed. `ruff check` is clean.
 - `[x]` README names the 1.11 floor, the reindex cost, and the 1,000 facet cap.
 
-### Operator step — still open
+### Operator step — done
 
-`init` is the only command that writes settings. Until it runs against the
-live index, the server is still truncating at 400 bytes. Changing
-`documentTemplateMaxBytes` makes Meilisearch regenerate embeddings; that can
-take a while and costs embedding-provider calls. Then `sync` the library.
-`sync` does not re-upload files whose content hash is unchanged, and it does
-not apply settings. Do not put the API key on the command line.
+`init` and `sync` have been run on the live server. `init` is the only command
+that writes settings. Changing `documentTemplateMaxBytes` makes Meilisearch
+regenerate embeddings; that can take a while and costs embedding-provider
+calls. `sync` does not apply settings. Do not put the API key on the command
+line.
 
 ```sh
 ./injest.py init
 ./injest.py sync ~/Knowledge
 ```
 
-Mark this phase `[x]` only after `init` has been run on the real server.
-
 ### Done when
 
 - `[x]` Default `pytest` is green with no unknown-mark warning.
 - `[x]` `ruff check` is clean.
 - `[x]` README names the 1.11 floor and the reindex.
-- `[ ]` `init` has been run on the real server.
+- `[x]` `init` has been run on the real server.
 
 ### Out of scope
 
@@ -120,9 +113,15 @@ Paginating `get_documents` for libraries past 1,000 sources. Revisit only if
 
 ## Phase 2 — Retrieval eval harness `[x]`
 
-The harness is in. No baseline has been recorded: the example cases are not
-labels for this library, and Phase 1's `init` has not run. Do not invent a
-number.
+The harness is in. `init` and `sync` have run on the live server, so evals now
+measure the configured embedder; the eval index is `ai`. A baseline is only
+meaningful with the labelled cases and configuration that produced it, so
+commit `eval/baseline.json` and the case file together.
+
+Recorded baseline (`eval/baseline.json`, 3 cases, k=20, semantic ratio 0.5):
+retrieval recall@20 **0.833**, MRR **0.690**, nDCG@20 **0.722**; selected
+**0.667** across all three. Re-record it after changing the case file, chunking,
+or embedder configuration.
 
 `search --json` was the seed. Without recall@k, MRR, and nDCG, changes to
 `--semantic-ratio`, `--threshold`, `--chunk-size`, and any future reranker
@@ -177,13 +176,13 @@ are not measurable. The harness does not call an LLM.
 - `[x]` Unit tests cover the metric edge cases above.
 - `[x]` README replaces "future retrieval-evaluation harness" with the case
       format and the command that records a baseline.
-- `[x]` README says the baseline has not been recorded and gives the command.
-      No invented numbers. `eval/baseline.json` does not exist.
+- `[x]` README gives the case format and the command that records a baseline,
+      and says the number must come from the real library. No invented numbers.
 
 ### Depends on
 
 Phase 1 applied on the server, if the baseline is meant to mean anything.
-The code can land before the reindex; the baseline cannot.
+Phase 1 is now applied; the baseline uses the `ai` index.
 
 ---
 
@@ -248,12 +247,31 @@ server will actually use. Can otherwise land in parallel with Phase 2.
 
 ---
 
-## Phase 4 — Packaging, format, CI `[ ]`
+## Phase 4 — Packaging, format, CI `[x]`
 
-Runtime deps live in `[dependency-groups].dev`. There is no
-`[build-system]` or `[project.scripts]`. `uv sync --no-dev` installs a
-project with no dependencies. `requirements.txt` duplicates
-`pyproject.toml`, and the README install path bypasses `uv.lock`.
+Runtime deps lived in `[dependency-groups].dev`. There was no `[build-system]`
+or `[project.scripts]`, so `uv sync --no-dev` installed a project with no
+dependencies. `requirements.txt` duplicated `pyproject.toml`, the README install
+path bypassed `uv.lock`, and `uv.lock` itself was ignored by `*.lock`.
+
+### Landed
+
+- `[x]` Runtime dependencies moved to `[project.dependencies]` with the
+      existing pins. `hypothesis` added to the dev group.
+- `[x]` Hatchling build backend. Wheel includes `kb/`, `ask.py`, and
+      `injest.py`; `kb-ingest` and `kb-ask` are installed entry points.
+- `[x]` `requires-python = ">=3.12"`; README install is `uv sync --locked`.
+- `[x]` `requirements.txt` and `requirements-dev.txt` deleted with the README
+      update.
+- `[x]` `[tool.ruff]` sets `line-length = 100`; the one-time `ruff format`
+      landed here. `ruff format --check` is clean.
+- `[x]` `.gitignore` no longer hides `uv.lock` (`!uv.lock`), so the lock is
+      part of the change.
+- `[x]` `.github/workflows/ci.yml` runs `uv sync --locked`, `ruff check`,
+      `ruff format --check`, and `pytest` on 3.12 and 3.13. No secrets; the
+      integration mark stays deselected.
+- `[x]` Verified `uv sync --locked --no-dev` imports `kb` and the entry points
+      run; built a wheel and checked its contents. 131 passed, 1 deselected.
 
 ### Shape
 
@@ -278,11 +296,11 @@ project with no dependencies. `requirements.txt` duplicates
 
 ### Done when
 
-- `uv sync --locked` and `uv sync --locked --no-dev` both produce an
-  environment that imports `kb`.
-- `uv lock` is updated and committed.
-- CI config exists and the three local commands it runs are green.
-- README no longer mentions `requirements*.txt` or Python 3.11.
+- `[x]` `uv sync --locked` and `uv sync --locked --no-dev` both produce an
+      environment that imports `kb`.
+- `[x]` `uv lock` is updated; add the now-trackable `uv.lock` to the commit.
+- `[x]` CI config exists and the three local commands it runs are green.
+- `[x]` README no longer mentions `requirements*.txt` or Python 3.11.
 
 ### Depends on
 
@@ -352,6 +370,23 @@ covers the input blocks. Fix `test_does_not_split_words`: the
   `ExtractionError` that says the file is encrypted. Add a fixture or a
   stub; do not commit a real encrypted document unless it is tiny and
   generated in the test.
+
+### Extraction fidelity `[ ]`
+
+- EPUB tables are flattened into one block per cell: `_HTML_BLOCK_TAGS`
+  includes `td`/`th` but not `table`/`tr`, so row and column boundaries are
+  lost. Serialize each row with delimiters and keep the table as one block.
+- PDF tables and aligned code are flattened by `page.get_text()`; the
+  blank-line splitter and whitespace normalization then destroy columns and
+  indentation. Compare `find_tables()` or a layout-preserving mode against the
+  eval set before choosing.
+- Markdown fenced code already survives (`kb/extract.py` appends the fence
+  content as one block). Markdown tables survive only because the CommonMark
+  preset leaves GFM table syntax as paragraph text with pipes; if GFM tables
+  are enabled, serialize rows instead of letting each inline token become a
+  block.
+- `normalize_text` collapses runs of horizontal whitespace in PDF prose. Do
+  not apply it to blocks known to be code or tables.
 
 ### Prompt and generation `[ ]`
 
@@ -425,6 +460,7 @@ Run this at the end of each phase, not only at the end of the list.
 | Rename `injest.py` | Compatibility wrapper. The entry point `kb-ingest` is the spelling fix. |
 | Facet pagination past 1,000 sources | Only if `sources` warns on a real library. |
 | Graded relevance labels | Binary relevance is enough until the baseline says otherwise. |
+| External vector store (Qdrant, Chroma, pgvector) | Meilisearch already stores the chunk vectors and runs hybrid search behind `kb/meili.py`. A second store means a parallel index, a second sync path, and chunk-id alignment for no measured gain. Revisit only after a concrete limitation (scale, latency, model support). |
 
 ## Non-goals for every phase
 

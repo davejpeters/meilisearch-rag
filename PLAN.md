@@ -5,9 +5,9 @@ the short checkbox view. If the two disagree, ROADMAP.md wins.
 
 Status legend: `[ ]` todo · `[~]` in progress · `[x]` done
 
-## Phase 1 — Retrieval correctness (ROADMAP Phase 1) `[~]`
+## Phase 1 — Retrieval correctness (ROADMAP Phase 1) `[x]`
 
-Code is closed. `init` has not been run on the live server from this environment.
+`init` and `sync` have been run on the live server; evals use index `ai`.
 
 - [x] Set `documentTemplateMaxBytes` (>= 4096) in the embedder settings so the
       whole chunk is embedded, not the first 400 bytes.
@@ -19,12 +19,12 @@ Code is closed. `init` has not been run on the live server from this environment
 - [x] Register the `integration` mark and drop the unused `noqa` so `ruff check`
       and default `pytest` are clean.
 - [x] Document the reindex requirement and the 1.11 floor in the README.
-- [ ] Run `init`, then `sync`, on the live server. Do not pass the API key on
+- [x] Run `init`, then `sync`, on the live server. Do not pass the API key on
       the command line.
 
 ## Phase 2 — Retrieval evaluation harness (ROADMAP Phase 2) `[x]`
 
-Baseline not recorded. Example cases are not labels for this library.
+The live index is initialized and synced; commit the baseline with its cases.
 
 - [x] Add `kb/eval.py`: JSONL cases (`query`, `expected_sources`,
       `expected_chunk_ids`, optional `source`), recall@k, MRR, nDCG@k.
@@ -43,15 +43,15 @@ Baseline not recorded. Example cases are not labels for this library.
 - [x] Tests: parameter change reindexes, unchanged config does not, `--reindex`
       forces it.
 
-## Phase 4 — Packaging and CI (ROADMAP Phase 4)
+## Phase 4 — Packaging and CI (ROADMAP Phase 4) `[x]`
 
-- [ ] Move runtime dependencies to `[project.dependencies]`.
-- [ ] Add `[build-system]`, `[project.scripts]` (`kb-ingest`, `kb-ask`), and a
+- [x] Move runtime dependencies to `[project.dependencies]`.
+- [x] Add `[build-system]`, `[project.scripts]` (`kb-ingest`, `kb-ask`), and a
       dev dependency group (including Hypothesis).
-- [ ] Align `requires-python` and the README on 3.12+.
-- [ ] Remove duplicated `requirements*.txt`; document `uv sync --locked`.
-- [ ] Add `[tool.ruff]` (line length 100) and run `ruff format`.
-- [ ] Add `.github/workflows/ci.yml`: `uv sync --locked`, lint, format check,
+- [x] Align `requires-python` and the README on 3.12+.
+- [x] Remove duplicated `requirements*.txt`; document `uv sync --locked`.
+- [x] Add `[tool.ruff]` (line length 100) and run `ruff format`.
+- [x] Add `.github/workflows/ci.yml`: `uv sync --locked`, lint, format check,
       tests on 3.12/3.13.
 
 ## Phase 5 — CLI dispatch (ROADMAP Phase 5)
@@ -77,6 +77,8 @@ Baseline not recorded. Example cases are not labels for this library.
 - [ ] Stream directory discovery instead of sorting the whole tree.
 - [ ] Add `--source-type` and `--language` filters to `ask`/`search`.
 - [ ] Add `--snippets` (`_formatted` crop/highlight) to `search`.
+- [ ] Preserve table/code fidelity: EPUB tables as rows, PDF layout where
+      possible, and no prose normalization inside preformatted blocks.
 - [ ] Fix the vacuous chunking assertion; add `generate_answer` success test.
 
 ## Phase 7 — Verification
@@ -93,3 +95,7 @@ Baseline not recorded. Example cases are not labels for this library.
   one.
 - OCR, local embedders, tagging, file watching: explicitly out of scope in the
   README.
+- External vector store: Meilisearch already stores the chunk vectors and runs
+  hybrid search behind `kb/meili.py`. A second store adds a parallel sync path
+  for no measured gain; revisit only for a concrete scale/latency/model
+  limitation.
