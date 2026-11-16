@@ -90,9 +90,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="delete the existing index first (destroys all indexed data)",
     )
-    init_parser.add_argument(
-        "--yes", "-y", action="store_true", help="do not ask for confirmation"
-    )
+    init_parser.add_argument("--yes", "-y", action="store_true", help="do not ask for confirmation")
     init_parser.set_defaults(handler=cmd_init)
 
     sync_parser = subparsers.add_parser(
@@ -239,9 +237,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
 
     settings = replace(settings, api_key=meili_api_key(args.api_key))
     client = meili.build_client(settings)
-    stats = run_sync(
-        settings, args.docs_folder, client=client, reindex=args.reindex
-    )
+    stats = run_sync(settings, args.docs_folder, client=client, reindex=args.reindex)
     return 0 if stats.failed == 0 else 1
 
 

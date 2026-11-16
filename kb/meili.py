@@ -97,9 +97,7 @@ def _validate_ca_bundle(path: Path) -> None:
         else "Copy the certificate somewhere this user can read."
     )
     mode = oct(path.stat().st_mode & 0o777)
-    raise ConfigError(
-        f"CA bundle is not readable by this user: {path} (mode {mode}). {hint}"
-    )
+    raise ConfigError(f"CA bundle is not readable by this user: {path} (mode {mode}). {hint}")
 
 
 def configure_ca_bundle(ca_bundle: Path | str | None) -> None:
@@ -115,9 +113,7 @@ def configure_ca_bundle(ca_bundle: Path | str | None) -> None:
     without any flags.
     """
     if ca_bundle is None:
-        ca_bundle = os.environ.get("REQUESTS_CA_BUNDLE") or os.environ.get(
-            "CURL_CA_BUNDLE"
-        )
+        ca_bundle = os.environ.get("REQUESTS_CA_BUNDLE") or os.environ.get("CURL_CA_BUNDLE")
     if ca_bundle is None:
         ca_bundle = default_ca_bundle()
     if ca_bundle is None:
@@ -149,9 +145,7 @@ def index_exists(client: meilisearch.Client, index_name: str) -> bool:
         raise
 
 
-def ensure_index(
-    client: meilisearch.Client, index_name: str, *, timeout_ms: int
-) -> None:
+def ensure_index(client: meilisearch.Client, index_name: str, *, timeout_ms: int) -> None:
     if index_exists(client, index_name):
         return
     task = client.create_index(index_name, {"primaryKey": "id"})
@@ -233,9 +227,7 @@ def configure_index(
     )
 
 
-def wait_for_task(
-    client: meilisearch.Client, task_info, *, timeout_ms: int, label: str
-):
+def wait_for_task(client: meilisearch.Client, task_info, *, timeout_ms: int, label: str):
     """Wait for a task and raise unless it succeeded."""
     task_uid = task_info.task_uid
     try:

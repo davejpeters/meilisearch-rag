@@ -80,9 +80,7 @@ class Manifest:
         return {row["path"]: _to_record(row) for row in rows}
 
     def get(self, path: str) -> SourceRecord | None:
-        row = self.connection.execute(
-            "SELECT * FROM sources WHERE path = ?", (path,)
-        ).fetchone()
+        row = self.connection.execute("SELECT * FROM sources WHERE path = ?", (path,)).fetchone()
         return _to_record(row) if row else None
 
     def record_success(
@@ -160,9 +158,7 @@ class Manifest:
         self.connection.commit()
 
     def get_meta(self, key: str) -> str | None:
-        row = self.connection.execute(
-            "SELECT value FROM meta WHERE key = ?", (key,)
-        ).fetchone()
+        row = self.connection.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
         return row["value"] if row else None
 
     def set_meta(self, key: str, value: str) -> None:

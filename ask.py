@@ -107,15 +107,10 @@ class SearchConfig:
         if not 1 <= self.candidate_k <= MAX_CANDIDATES:
             raise ValueError(f"candidate_k must be between 1 and {MAX_CANDIDATES}")
         if not 1 <= self.context_k <= MAX_CONTEXT_PASSAGES:
-            raise ValueError(
-                f"context_k must be between 1 and {MAX_CONTEXT_PASSAGES}"
-            )
+            raise ValueError(f"context_k must be between 1 and {MAX_CONTEXT_PASSAGES}")
         if self.context_k > self.candidate_k:
             raise ValueError("context_k cannot be greater than candidate_k")
-        if (
-            self.ranking_threshold is not None
-            and not 0.0 <= self.ranking_threshold <= 1.0
-        ):
+        if self.ranking_threshold is not None and not 0.0 <= self.ranking_threshold <= 1.0:
             raise ValueError("ranking_threshold must be between 0.0 and 1.0")
         if self.max_per_source < 1:
             raise ValueError("max_per_source must be at least 1")
@@ -245,14 +240,11 @@ def resolve_source(requested: str, available: Sequence[str]) -> str:
 
     if not partial_matches:
         hint = ", ".join(sorted(available)[:10]) or "(none)"
-        raise ValueError(
-            f"no source matches {requested!r}. Known sources include: {hint}"
-        )
+        raise ValueError(f"no source matches {requested!r}. Known sources include: {hint}")
 
     shown = ", ".join(sorted(partial_matches)[:10])
     raise ValueError(
-        f"source {requested!r} is ambiguous; it matches: {shown}. "
-        "Use a more specific name."
+        f"source {requested!r} is ambiguous; it matches: {shown}. Use a more specific name."
     )
 
 
@@ -288,14 +280,10 @@ def _shingles(text: str, size: int = 5) -> frozenset[str]:
         return frozenset()
     if len(words) < size:
         return frozenset({" ".join(words)})
-    return frozenset(
-        " ".join(words[i : i + size]) for i in range(len(words) - size + 1)
-    )
+    return frozenset(" ".join(words[i : i + size]) for i in range(len(words) - size + 1))
 
 
-def _is_redundant(
-    left: frozenset[str], right: frozenset[str], threshold: float
-) -> bool:
+def _is_redundant(left: frozenset[str], right: frozenset[str], threshold: float) -> bool:
     if not left or not right:
         return False
     shared = len(left & right)
@@ -329,8 +317,7 @@ def select_passages(
             continue
         shingles = _shingles(passage.content)
         if any(
-            _is_redundant(shingles, kept, config.duplicate_threshold)
-            for kept in unique_shingles
+            _is_redundant(shingles, kept, config.duplicate_threshold) for kept in unique_shingles
         ):
             duplicates_removed += 1
             continue
@@ -391,9 +378,7 @@ def retrieve(
     try:
         results = index.search(question, build_search_params(config, source))
     except Exception as exc:  # SDK exception types vary between versions
-        raise RetrievalError(
-            f"Meilisearch search failed ({type(exc).__name__}): {exc}"
-        ) from exc
+        raise RetrievalError(f"Meilisearch search failed ({type(exc).__name__}): {exc}") from exc
     latency_ms = (time.perf_counter() - started) * 1000
 
     if not isinstance(results, dict):
@@ -444,9 +429,7 @@ def list_sources(index, *, assumed_facet_limit: int = 100) -> tuple[list[str], b
     try:
         results = index.search("", {"facets": [SOURCE_FIELD], "limit": 0})
     except Exception as exc:
-        raise RetrievalError(
-            f"could not list sources ({type(exc).__name__}): {exc}"
-        ) from exc
+        raise RetrievalError(f"could not list sources ({type(exc).__name__}): {exc}") from exc
 
     if not isinstance(results, dict):
         raise RetrievalError("unexpected Meilisearch response shape")
@@ -507,10 +490,7 @@ def build_messages(question: str, passages: Sequence[Passage]) -> list[dict[str,
         lines.extend(["---", passage.content, "</passage>"])
         blocks.append("\n".join(lines))
     user_content = (
-        "<passages>\n"
-        + "\n\n".join(blocks)
-        + "\n</passages>\n\n"
-        + f"Question: {question.strip()}"
+        "<passages>\n" + "\n\n".join(blocks) + "\n</passages>\n\n" + f"Question: {question.strip()}"
     )
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
@@ -524,9 +504,7 @@ def extract_refs(text: str) -> list[str]:
     return list(dict.fromkeys(refs))
 
 
-def validate_citations(
-    text: str, passages: Sequence[Passage]
-) -> tuple[list[Citation], list[str]]:
+def validate_citations(text: str, passages: Sequence[Passage]) -> tuple[list[Citation], list[str]]:
     """Map cited ids back to retrieved metadata; flag ids that do not exist."""
     known = {passage.ref: passage for passage in passages}
     citations: list[Citation] = []
@@ -572,9 +550,7 @@ def generate_answer(
             max_tokens=max_output_tokens,
         )
     except Exception as exc:  # SDK error hierarchy varies between versions
-        raise GenerationError(
-            f"OpenAI request failed ({type(exc).__name__}): {exc}"
-        ) from exc
+        raise GenerationError(f"OpenAI request failed ({type(exc).__name__}): {exc}") from exc
     generation_ms = (time.perf_counter() - started) * 1000
 
     choices = getattr(response, "choices", None) or []
@@ -604,11 +580,7 @@ def generate_answer(
 
 
 def format_search_summary(result: SearchResult) -> str:
-    threshold = (
-        result.ranking_threshold
-        if result.ranking_threshold is not None
-        else "(none)"
-    )
+    threshold = result.ranking_threshold if result.ranking_threshold is not None else "(none)"
     return "\n".join(
         [
             f"Query:           {result.question}",
@@ -640,8 +612,7 @@ def format_passages(passages: Sequence[Passage]) -> str:
         header = f"[{passage.ref}] score {score}  {location}"
         meta = f"    chunk {passage.chunk_id} · {len(passage.content)} chars"
         body = "\n".join(
-            f"    {line}" if line else ""
-            for line in passage.content.strip().splitlines()
+            f"    {line}" if line else "" for line in passage.content.strip().splitlines()
         )
         blocks.append(f"{header}\n{meta}\n\n{body}")
 
@@ -656,8 +627,7 @@ def format_answer(answer: Answer) -> str:
             if citation.page is not None:
                 location = f"{location}, page {citation.page}"
             lines.append(
-                f"[{citation.ref}] {citation.source} — {location} "
-                f"(chunk {citation.chunk_id})"
+                f"[{citation.ref}] {citation.source} — {location} (chunk {citation.chunk_id})"
             )
     else:
         lines.append("No verified citations in the answer.")
@@ -718,10 +688,7 @@ def add_search_options(parser: argparse.ArgumentParser) -> None:
         "--candidate-k",
         type=int,
         default=DEFAULT_CANDIDATES,
-        help=(
-            "Candidates to retrieve before selection "
-            f"(default: {DEFAULT_CANDIDATES})."
-        ),
+        help=(f"Candidates to retrieve before selection (default: {DEFAULT_CANDIDATES})."),
     )
     parser.add_argument(
         "--context-k",
@@ -779,9 +746,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    ask_parser = subparsers.add_parser(
-        "ask", help="Retrieve evidence and generate a cited answer."
-    )
+    ask_parser = subparsers.add_parser("ask", help="Retrieve evidence and generate a cited answer.")
     ask_parser.add_argument("question", nargs="+", help="Question to ask.")
     add_search_options(ask_parser)
     ask_parser.add_argument(
@@ -802,9 +767,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_search_options(search_parser)
     search_parser.add_argument("--json", action="store_true", help="Emit JSON.")
 
-    sources_parser = subparsers.add_parser(
-        "sources", help="List indexed source paths."
-    )
+    sources_parser = subparsers.add_parser("sources", help="List indexed source paths.")
     add_connection_options(sources_parser)
     sources_parser.add_argument("--json", action="store_true", help="Emit JSON.")
 
@@ -902,11 +865,7 @@ def _validated_question(args: argparse.Namespace) -> str:
 
 
 def _format_metrics(metrics, k: int) -> str:
-    return (
-        f"recall@{k}={metrics.recall:.3f}  "
-        f"MRR={metrics.mrr:.3f}  "
-        f"nDCG@{k}={metrics.ndcg:.3f}"
-    )
+    return f"recall@{k}={metrics.recall:.3f}  MRR={metrics.mrr:.3f}  nDCG@{k}={metrics.ndcg:.3f}"
 
 
 def _format_eval(scores, k: int) -> str:

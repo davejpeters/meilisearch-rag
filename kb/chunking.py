@@ -49,7 +49,9 @@ def _normalize_line(line: str) -> str:
 
 def split_paragraphs(text: str) -> list[str]:
     """Split plain text into paragraph blocks (blank-line separated)."""
-    return [block.strip() for block in _PARAGRAPH_SPLIT.split(normalize_text(text)) if block.strip()]
+    return [
+        block.strip() for block in _PARAGRAPH_SPLIT.split(normalize_text(text)) if block.strip()
+    ]
 
 
 def chunk_text(

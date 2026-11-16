@@ -244,7 +244,7 @@ def extract_epub(path: Path, rel_path: str) -> ExtractedDocument:
 
     spine_ids: list[str] = []
     for entry in book.spine:
-        idref, linear = (entry if isinstance(entry, tuple) else (entry, "yes"))
+        idref, linear = entry if isinstance(entry, tuple) else (entry, "yes")
         if str(linear).lower() == "no":
             continue
         spine_ids.append(idref)

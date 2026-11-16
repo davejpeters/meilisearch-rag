@@ -89,8 +89,7 @@ def batched(items, *, max_items: int, max_bytes: int | None = None):
     for item in items:
         item_size = len(json.dumps(item, ensure_ascii=False).encode("utf-8"))
         if batch and (
-            len(batch) >= max_items
-            or (max_bytes is not None and size + item_size > max_bytes)
+            len(batch) >= max_items or (max_bytes is not None and size + item_size > max_bytes)
         ):
             yield batch
             batch, size = [], 0
@@ -151,9 +150,7 @@ def fingerprint_changes(
         old = previous.get(key)
         new = current.get(key)
         if old != new:
-            changes.append(
-                f"{key} {_fingerprint_value(old)} -> {_fingerprint_value(new)}"
-            )
+            changes.append(f"{key} {_fingerprint_value(old)} -> {_fingerprint_value(new)}")
     return changes
 
 
@@ -165,9 +162,7 @@ def _fingerprint_value(value: object) -> str:
     return str(value)
 
 
-def classify(
-    record: SourceRecord | None, content_hash: str, *, stale: bool = False
-) -> str:
+def classify(record: SourceRecord | None, content_hash: str, *, stale: bool = False) -> str:
     if record is None:
         return "new"
     if record.content_hash != content_hash:
@@ -246,9 +241,7 @@ def build_plan(
             and record.status == "indexed"
         ):
             reason = "index fingerprint changed"
-        plans.append(
-            FilePlan(path, rel_path, action, record, content_hash, reason=reason)
-        )
+        plans.append(FilePlan(path, rel_path, action, record, content_hash, reason=reason))
 
     present = {plan.rel_path for plan in plans}
     deleted = [record for rel_path, record in records.items() if rel_path not in present]
@@ -280,9 +273,7 @@ def run_sync(
     with lock, Manifest(manifest_source) as manifest:
         stored_root = manifest.get_meta("root")
         if stored_root and stored_root != str(root):
-            raise ConfigError(
-                f"manifest {manifest_path} belongs to {stored_root}, not {root}"
-            )
+            raise ConfigError(f"manifest {manifest_path} belongs to {stored_root}, not {root}")
         if not dry_run:
             manifest.set_meta("root", str(root))
 
@@ -291,9 +282,7 @@ def run_sync(
         stale = bool(changes) or reindex
 
         records = manifest.records()
-        plans, deleted = build_plan(
-            root, records, settings.max_file_bytes, stale=stale
-        )
+        plans, deleted = build_plan(root, records, settings.max_file_bytes, stale=stale)
 
         for plan in plans:
             if plan.action == "new":
@@ -347,9 +336,7 @@ def run_sync(
 
         if stale:
             if stats.failed == 0 and not any(plan.action == "error" for plan in plans):
-                manifest.set_meta(
-                    FINGERPRINT_META_KEY, fingerprint_json(fingerprint)
-                )
+                manifest.set_meta(FINGERPRINT_META_KEY, fingerprint_json(fingerprint))
             else:
                 _error(
                     "index fingerprint not updated because the run had failures; "
@@ -453,7 +440,9 @@ def status_report(settings: Settings, root: Path) -> int:
     print(f"Sources:  {len(records):,}")
     for status in sorted(counts):
         print(f"  {status:<8} {counts[status]:>6,}")
-    print(f"Chunks (successfully indexed): {sum(r.chunk_count for r in records.values() if r.status == 'indexed'):,}")
+    print(
+        f"Chunks (successfully indexed): {sum(r.chunk_count for r in records.values() if r.status == 'indexed'):,}"
+    )
 
     errors = [record for record in records.values() if record.status == "error"]
     if errors:
@@ -537,9 +526,7 @@ def _print_scan(root: Path, stats: SyncStats) -> None:
     print(f"  Skipped:          {stats.skipped:>6,}")
 
 
-def _print_fingerprint(
-    changes: list[str], *, reindex: bool, dry_run: bool
-) -> None:
+def _print_fingerprint(changes: list[str], *, reindex: bool, dry_run: bool) -> None:
     if not changes and not reindex:
         print("Index fingerprint: unchanged")
         return

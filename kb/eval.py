@@ -142,9 +142,7 @@ def recall_at_k(ranked_ids: Sequence[str], relevant_ids: Collection[str], k: int
     return found / len(relevant)
 
 
-def reciprocal_rank(
-    ranked_ids: Sequence[str], relevant_ids: Collection[str], k: int
-) -> float:
+def reciprocal_rank(ranked_ids: Sequence[str], relevant_ids: Collection[str], k: int) -> float:
     """``1 / rank`` of the first relevant hit, else 0.
 
     ``k`` is accepted so every metric has the same shape. It does not cut MRR
@@ -163,9 +161,7 @@ def ndcg_at_k(ranked_ids: Sequence[str], relevant_ids: Collection[str], k: int) 
     _validate(ranked_ids, relevant_ids, k)
     relevant = set(relevant_ids)
     ranked = _unique(ranked_ids)[:k]
-    dcg = sum(
-        1.0 / math.log2(index + 2) for index, item in enumerate(ranked) if item in relevant
-    )
+    dcg = sum(1.0 / math.log2(index + 2) for index, item in enumerate(ranked) if item in relevant)
     ideal = min(k, len(relevant))
     idcg = sum(1.0 / math.log2(index + 2) for index in range(ideal))
     if idcg == 0:
