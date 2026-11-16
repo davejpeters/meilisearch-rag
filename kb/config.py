@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -73,9 +74,9 @@ def load_secret(env_var: str, pass_entry: str) -> str:
     Credentials are loaded lazily (never at import time) so that commands which
     do not need a secret, and the test suite, work without one.
     """
-    value = os.environ.get(env_var)
+    value = (os.environ.get(env_var) or "").strip()
     if value:
-        return value.strip()
+        return value
 
     entry = os.environ.get(f"{env_var}_PASS_ENTRY", pass_entry)
     try:
@@ -103,11 +104,21 @@ def load_secret(env_var: str, pass_entry: str) -> str:
 
 def meili_api_key(cli_value: str | None = None) -> str:
     if cli_value:
+        print(
+            "warning: --api-key is visible in shell history and the process list; "
+            "prefer $MEILI_API_KEY or 'pass show meilisearch/admin_apikey'.",
+            file=sys.stderr,
+        )
         return cli_value
     return load_secret("MEILI_API_KEY", MEILI_PASS_ENTRY)
 
 
 def openai_api_key(cli_value: str | None = None) -> str:
     if cli_value:
+        print(
+            "warning: passing an OpenAI key on the command line exposes it to "
+            "shell history and the process list; prefer $OPENAI_API_KEY or 'pass'.",
+            file=sys.stderr,
+        )
         return cli_value
     return load_secret("OPENAI_API_KEY", OPENAI_PASS_ENTRY)
