@@ -440,7 +440,7 @@ class TestFormatPassages:
     def test_includes_passage_text_and_metadata(self):
         passages = [
             ask.Passage("S1", "c1", "a.md", "Intro", "alpha body", score=0.9),
-            ask.Passage("S2", "c2", "b.pdf", "Body", "line one\nline two", page=7, score=0.5),
+            ask.Passage("S2", "c2", "b.pdf", "Body", "line one\n\nline two", page=7, score=0.5),
         ]
         output = ask.format_passages(passages)
 
@@ -449,6 +449,73 @@ class TestFormatPassages:
         assert "[S2] score 0.500  b.pdf — Body, page 7" in output
         assert "chunk c2" in output
         assert "    line two" in output
+
+    def test_long_prose_wraps_to_the_terminal_width(self, monkeypatch):
+        monkeypatch.setattr(ask, "_terminal_width", lambda: 40)
+        passage = ask.Passage("S1", "c1", "a.md", "Intro", "word " * 30)
+
+        output = ask.format_passages([passage])
+        body_lines = [line for line in output.splitlines() if line.startswith("    word")]
+
+        assert len(body_lines) > 1
+        assert all(len(line) <= 40 for line in body_lines)
+        assert all(line.startswith("    ") for line in body_lines)
+
+    def test_soft_wrapped_prose_is_joined(self, monkeypatch):
+        monkeypatch.setattr(ask, "_terminal_width", lambda: 80)
+        passage = ask.Passage("S1", "c1", "a.md", "Intro", "alpha beta\ngamma delta")
+
+        output = ask.format_passages([passage])
+
+        assert "alpha beta gamma delta" in output
+
+    def test_fenced_code_is_not_reflowed(self, monkeypatch):
+        monkeypatch.setattr(ask, "_terminal_width", lambda: 40)
+        source = "```python\ndef connect():\n    return create_connection()\n```"
+        passage = ask.Passage("S1", "c1", "a.md", "Intro", source)
+
+        output = ask.format_passages([passage])
+
+        assert "    def connect():" in output
+        assert "        return create_connection()" in output
+        assert "def connect(): return" not in output
+
+    def test_pipe_table_is_not_reflowed(self, monkeypatch):
+        monkeypatch.setattr(ask, "_terminal_width", lambda: 40)
+        source = "| Name | Value |\n| --- | --- |\n| ratio | 0.5 |"
+        passage = ask.Passage("S1", "c1", "a.md", "Intro", source)
+
+        output = ask.format_passages([passage])
+
+        assert "    | Name | Value |" in output
+        assert "    | ratio | 0.5 |" in output
+
+    def test_aligned_layout_is_not_reflowed(self, monkeypatch):
+        monkeypatch.setattr(ask, "_terminal_width", lambda: 40)
+        source = "Name        Value\nratio       0.5\nk           20"
+        passage = ask.Passage("S1", "c1", "a.pdf", "Page 1", source)
+
+        output = ask.format_passages([passage])
+
+        assert "    Name        Value" in output
+        assert "    ratio       0.5" in output
+
+    def test_leading_indentation_is_preserved(self, monkeypatch):
+        monkeypatch.setattr(ask, "_terminal_width", lambda: 40)
+        passage = ask.Passage("S1", "c1", "a.md", "Intro", "\n\n    return create_connection()")
+
+        output = ask.format_passages([passage])
+
+        assert "        return create_connection()" in output
+
+    def test_long_unbroken_text_is_not_split(self, monkeypatch):
+        monkeypatch.setattr(ask, "_terminal_width", lambda: 40)
+        url = "https://example.test/" + "a" * 80
+        passage = ask.Passage("S1", "c1", "a.md", "Intro", url)
+
+        output = ask.format_passages([passage])
+
+        assert url in output
 
     def test_empty_selection(self):
         assert ask.format_passages([]) == "No passages selected."

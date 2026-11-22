@@ -29,7 +29,9 @@ import math
 import os
 import re
 import secrets
+import shutil
 import sys
+import textwrap
 import time
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
@@ -731,15 +733,104 @@ def format_search_summary(result: SearchResult) -> str:
     return "\n".join(lines)
 
 
+def _terminal_width() -> int:
+    """Return a readable width for the current terminal.
+
+    Piped output has no terminal size, so ``get_terminal_size`` falls back to
+    a conventional width. A floor keeps very narrow terminals from producing
+    one word per line; the terminal can still wrap the result visually.
+    """
+    columns = shutil.get_terminal_size(fallback=(80, 24)).columns
+    return max(40, columns)
+
+
+_PASSAGE_INDENT = "    "
+_FENCE_RE = re.compile(r"^\s*(?:```|~~~)")
+_PREFORMATTED_INDENT_RE = re.compile(r"^(?: {4,}|\t)")
+_ALIGNED_COLUMNS_RE = re.compile(r"\S {2,}\S")
+
+
+def _looks_preformatted(line: str) -> bool:
+    """Heuristically detect code, tables, and layout-preserved text.
+
+    Records do not carry a block type yet, so the renderer avoids reflowing
+    lines whose whitespace is likely meaningful. Collapsing them would destroy
+    code indentation and table/PDF column alignment.
+    """
+    stripped = line.strip()
+    if not stripped:
+        return False
+    if _PREFORMATTED_INDENT_RE.match(line):
+        return True
+    if stripped.startswith("|") or " | " in stripped:
+        return True
+    return bool(_ALIGNED_COLUMNS_RE.search(line))
+
+
+def _render_body(text: str, width: int) -> list[str]:
+    """Render a passage body, wrapping prose but preserving formatted blocks."""
+    rendered: list[str] = []
+    segment: list[str] = []
+    in_fence = False
+
+    def flush() -> None:
+        nonlocal segment
+        if not segment:
+            return
+        if any(_looks_preformatted(line) for line in segment):
+            rendered.extend(
+                f"{_PASSAGE_INDENT}{line.rstrip()}" if line.strip() else "" for line in segment
+            )
+        else:
+            joined = " ".join(line.strip() for line in segment)
+            rendered.extend(
+                textwrap.fill(
+                    joined,
+                    width=width,
+                    initial_indent=_PASSAGE_INDENT,
+                    subsequent_indent=_PASSAGE_INDENT,
+                    break_long_words=False,
+                    break_on_hyphens=False,
+                ).splitlines()
+            )
+        segment = []
+
+    lines = text.rstrip().splitlines()
+    while lines and not lines[0].strip():
+        lines.pop(0)
+
+    for raw in lines:
+        line = raw.rstrip()
+        if _FENCE_RE.match(line):
+            flush()
+            in_fence = not in_fence
+            rendered.append(f"{_PASSAGE_INDENT}{line}" if line else "")
+            continue
+        if in_fence:
+            rendered.append(f"{_PASSAGE_INDENT}{line}" if line else "")
+            continue
+        if not line.strip():
+            flush()
+            rendered.append("")
+            continue
+        segment.append(line)
+
+    flush()
+    return rendered
+
+
 def format_passages(passages: Sequence[Passage], *, snippets: bool = False) -> str:
     """Render each selected passage with its text, not just its metadata.
 
     With ``snippets``, the server's cropped/highlighted ``_formatted.content``
-    is shown when present; otherwise the full content is used.
+    is shown when present; otherwise the full content is used. Prose wraps to
+    the terminal width; code, tables, and layout-preserved text are not
+    reflowed.
     """
     if not passages:
         return "No passages selected."
 
+    width = _terminal_width()
     blocks: list[str] = []
     for passage in passages:
         location = passage.source
@@ -754,7 +845,7 @@ def format_passages(passages: Sequence[Passage], *, snippets: bool = False) -> s
         meta = f"    chunk {passage.chunk_id} · {len(passage.content)} chars"
         if snippets and passage.snippet:
             meta += " · snippet"
-        body = "\n".join(f"    {line}" if line else "" for line in text.strip().splitlines())
+        body = "\n".join(_render_body(text, width))
         blocks.append(f"{header}\n{meta}\n\n{body}")
 
     return "\n\n".join(blocks)
