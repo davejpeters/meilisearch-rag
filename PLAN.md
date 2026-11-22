@@ -82,7 +82,19 @@ The live index is initialized and synced; commit the baseline with its cases.
       possible, and no prose normalization inside preformatted blocks.
 - [x] Fix the vacuous chunking assertion; add `generate_answer` success test.
 
-## Phase 7 — Verification
+## Phase 7 — Ingestion-time curation `[x]`
+
+- [x] Add `kb/curate.py` with exact front/back-matter heading matching and
+      opt-out/custom-heading policy.
+- [x] Detect index/TOC PDF pages by first-line heading or dotted leaders.
+- [x] Apply before chunking, log skipped sections, and handle fully excluded
+      sources (zero chunks, previous chunks removed).
+- [x] Add `--keep-front-matter` and `--exclude-heading` to `sync`.
+- [x] Include `CURATION_VERSION` and curation settings in the fingerprint.
+- [x] Unit tests for matching, opt-out, full exclusion, cleanup, and
+      fingerprint fields.
+
+## Phase 8 — Verification
 
 - [ ] `uv lock`, `uv sync --locked`.
 - [ ] `ruff check`, `ruff format --check`, full pytest suite.

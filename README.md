@@ -94,6 +94,10 @@ certificate to a user-readable location. The bundle path is exported as
 # Force content hashing even when size and mtime are unchanged.
 ./injest.py sync ~/Knowledge --rehash
 
+# Keep front/back matter, or exclude an additional heading (repeatable).
+./injest.py sync ~/Knowledge --keep-front-matter
+./injest.py sync ~/Knowledge --exclude-heading Colophon
+
 # Local manifest summary and list of sources that need attention.
 ./injest.py status ~/Knowledge
 
@@ -142,18 +146,39 @@ does not apply settings; it re-uploads a file only when its content hash or the
 index fingerprint changed.
 
 `sync` records an index fingerprint in the manifest: chunk size, overlap,
-extraction version, embedder, model, document template, and template byte cap.
-If any value differs from the last successful sync, every source is re-extracted
-and re-uploaded, and the dry run names the changed value, for example
-`chunk_size 1500 -> 2000`. The new fingerprint is written only after a run with
-zero failures, so a crashed or failed run leaves the index marked stale.
-`--reindex` forces the same full rebuild when no value changed. `--rehash`
-only bypasses the size/mtime shortcut; it does not re-extract an unchanged
-file.
+extraction version, curation version, curation settings, embedder, model,
+document template, and template byte cap. If any value differs from the last
+successful sync, every source is re-extracted and re-uploaded, and the dry run
+names the changed value, for example `chunk_size 1500 -> 2000`. The new
+fingerprint is written only after a run with zero failures, so a crashed or
+failed run leaves the index marked stale. `--reindex` forces the same full
+rebuild when no value changed. `--rehash` only bypasses the size/mtime
+shortcut; it does not re-extract an unchanged file.
+
+By default `sync` excludes front/back matter: back-of-book indexes, tables of
+contents, bibliographies, references, copyright pages, acknowledgements, and
+"about the author" sections. These are keyword-dense but rarely answer a
+question, so they crowd real evidence out of the candidate pool and waste
+embedding calls. The rules are conservative: a heading must match a known label
+exactly (case, punctuation, and a leading chapter/part number are ignored), so
+`Index` is excluded while `Indexing` and `Index of Terms` are kept. PDF pages are
+also excluded when their first line is a known heading or when they look like an
+index/TOC page (many dotted leaders with page numbers). Every excluded section
+and page is printed by `sync`; the source file is never modified.
+
+Use `--keep-front-matter` to index everything, or `--exclude-heading TITLE`
+(repeatable) to add a label. A fully excluded source keeps a manifest entry with
+zero chunks, and any chunks from an earlier sync are removed. Changing these
+rules changes the fingerprint, so the next `sync` re-extracts every source.
 
 Phase 6 bumps the extraction version to 2 because EPUB tables are serialized
 as rows and PDF text preserves layout. The next `sync` therefore re-extracts
 and re-uploads every source once; embedder calls are repeated for those chunks.
+
+Curation adds its version and settings to the fingerprint, so the first `sync`
+after pulling it also re-extracts every source once. Sources that are entirely
+front/back matter end up with zero chunks, and any chunks they had before are
+removed.
 
 ## Querying
 
@@ -277,12 +302,14 @@ changing the case file, chunking, or embedder configuration.
    index fingerprint with the last successful sync. A fingerprint mismatch
    marks every indexed file, not just the ones whose content changed.
 3. Skips unchanged files; re-extracts new, modified, or previously failed ones.
-4. Uploads replacement chunks in batches bounded by count and serialized size,
+4. Drops excluded front/back matter sections (indexes, tables of contents,
+   bibliographies, and similar matter) before chunking, logging each one.
+5. Uploads replacement chunks in batches bounded by count and serialized size,
    waiting for each Meilisearch task to succeed.
-5. Deletes chunks beyond the new chunk count _after_ the upload succeeded, so a
+6. Deletes chunks beyond the new chunk count _after_ the upload succeeded, so a
    document stays searchable while it is being replaced.
-6. Deletes all chunks of files that no longer exist.
-7. Records success or failure in SQLite; a failed extraction keeps the previous
+7. Deletes all chunks of files that no longer exist.
+8. Records success or failure in SQLite; a failed extraction keeps the previous
    version, and a partially uploaded replacement is completed on the next run.
 
 Other properties:
@@ -339,6 +366,10 @@ Extraction details:
 - **Markdown**: parsed with `markdown-it-py`; heading hierarchy becomes section
   titles (`Python > Concurrency > Event Loops`), fenced code blocks stay intact.
   Non-UTF-8 files fail unless `--encoding` is given explicitly.
+- **Curation**: sections whose heading matches a known front/back-matter label
+  are excluded before chunking. For PDFs, an index/TOC page is detected from its
+  first heading or from many dotted-leader lines with page numbers. Matching is
+  exact after normalizing case, punctuation, and chapter/part numbering.
 
 ## Chunking
 

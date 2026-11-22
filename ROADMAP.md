@@ -6,7 +6,7 @@ if the two disagree, this file wins.
 
 Status: `[ ]` not started · `[~]` in progress · `[x]` done
 
-Last updated: 2026-11-15.
+Last updated: 2026-11-22.
 
 ## Baseline
 
@@ -473,7 +473,36 @@ a filter change an improvement.
 
 ---
 
-## Phase 7 — Verification gate `[ ]`
+## Phase 7 — Ingestion-time curation `[x]`
+
+Back-of-book indexes, tables of contents, bibliographies, copyright pages, and
+similar matter match many queries without answering them. Exclude them at
+ingest time instead of editing source files.
+
+- [x] Match exact front/back-matter headings after normalizing case,
+      punctuation, and a leading chapter/part number. `Index` matches;
+      `Indexing` and `Index of Terms` do not.
+- [x] Match any part of a Markdown heading hierarchy (`Book > Index`).
+- [x] Detect index/TOC PDF pages from a first-line heading or many dotted
+      leaders with page numbers.
+- [x] Curate between extraction and chunking; log every skipped section/page.
+- [x] Record a fully excluded source with zero chunks and remove chunks from
+      any earlier sync.
+- [x] `sync --keep-front-matter` disables exclusion; `--exclude-heading` adds
+      labels.
+- [x] Add `CURATION_VERSION`, `exclude_matter`, and extra headings to the sync
+      fingerprint so existing sources are re-extracted.
+- [x] Tests cover matching, opt-out, full exclusion, stale-chunk removal, and
+      fingerprint fields.
+
+Landed: `kb/curate.py` owns the rules; `kb/sync.py` applies them per file.
+Exclusion is conservative by design: unknown extra words keep a section, so a
+legitimate `Indexing` chapter is not lost. PDF indexes without dotted leaders
+or a recognizable heading are not detected yet.
+
+---
+
+## Phase 8 — Verification gate `[ ]`
 
 Run this at the end of each phase, not only at the end of the list.
 
