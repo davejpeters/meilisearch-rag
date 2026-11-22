@@ -24,6 +24,7 @@ from pathlib import Path
 
 from . import meili
 from .config import ConfigError, Settings
+from .curate import CURATION_VERSION, CurationPolicy, curate_document, normalize_heading
 from .extract import (
     EXTRACTION_VERSION,
     SUPPORTED_EXTENSIONS,
@@ -45,6 +46,9 @@ FINGERPRINT_META_KEY = "index_fingerprint"
 #: Any difference means the index no longer matches the current configuration.
 FINGERPRINT_KEYS = (
     "chunk_size",
+    "curation_version",
+    "exclude_matter",
+    "excluded_headings",
     "overlap",
     "extraction_version",
     "embedder",
@@ -65,6 +69,8 @@ class SyncStats:
     failed: int = 0
     chunks_uploaded: int = 0
     chunks_removed: int = 0
+    sections_excluded: int = 0
+    documents_excluded: int = 0
     tasks: int = 0
 
 
@@ -112,6 +118,11 @@ def index_fingerprint(settings: Settings) -> dict[str, object]:
         "chunk_size": settings.chunk_size,
         "overlap": settings.overlap,
         "extraction_version": EXTRACTION_VERSION,
+        "curation_version": CURATION_VERSION,
+        "exclude_matter": settings.exclude_matter,
+        "excluded_headings": sorted(
+            filter(None, (normalize_heading(title) for title in settings.excluded_headings))
+        ),
         "embedder": settings.embedder,
         "model": settings.model,
         "document_template": meili.DOCUMENT_TEMPLATE,
@@ -122,6 +133,14 @@ def index_fingerprint(settings: Settings) -> dict[str, object]:
 def fingerprint_json(fingerprint: dict[str, object]) -> str:
     """Canonical storage form: sorted keys, no optional whitespace."""
     return json.dumps(fingerprint, sort_keys=True, separators=(",", ":"))
+
+
+def curation_policy(settings: Settings) -> CurationPolicy:
+    """Build the section-exclusion policy configured for this run."""
+    return CurationPolicy(
+        enabled=settings.exclude_matter,
+        extra_titles=settings.excluded_headings,
+    )
 
 
 def load_fingerprint(manifest: Manifest) -> dict[str, object] | None:
@@ -384,6 +403,21 @@ def _sync_one(
         for warning in document.warnings:
             _error(f"{plan.rel_path}: {warning}")
 
+        curation = curate_document(document, curation_policy(settings))
+        for skipped in curation.skipped:
+            location = skipped.title
+            if skipped.page is not None:
+                location = f"{location} (page {skipped.page})"
+            print(f"  excluded {plan.rel_path}: {location} — {skipped.reason}")
+        stats.sections_excluded += len(curation.skipped)
+        document = curation.document
+
+        if curation.fully_excluded:
+            _exclude_source(settings, client, manifest, plan, stat, old_count, stats)
+            return
+        if not document.sections:
+            raise ExtractionError(f"{plan.rel_path}: no readable sections")
+
         documents = build_documents(
             document,
             chunk_size=settings.chunk_size,
@@ -435,6 +469,44 @@ def _sync_one(
             error=f"{type(exc).__name__}: {exc}",
         )
         _error(f"{plan.rel_path}: {exc}")
+
+
+def _exclude_source(
+    settings: Settings,
+    client,
+    manifest: Manifest,
+    plan: FilePlan,
+    stat: os.stat_result,
+    old_count: int,
+    stats: SyncStats,
+) -> None:
+    """Record a source whose sections were all excluded.
+
+    Previously indexed chunks are deleted so the source stops matching queries.
+    The manifest entry is kept with a zero chunk count, which makes later syncs
+    treat the file as unchanged instead of retrying it forever.
+    """
+    if old_count:
+        meili.delete_source(
+            client,
+            settings.index,
+            source_id(plan.rel_path),
+            timeout_ms=settings.timeout_ms,
+        )
+        stats.tasks += 1
+        stats.chunks_removed += old_count
+
+    manifest.record_success(
+        source_id=source_id(plan.rel_path),
+        path=plan.rel_path,
+        content_hash=plan.content_hash or "",
+        extraction_version=EXTRACTION_VERSION,
+        chunk_count=0,
+        size=stat.st_size,
+        mtime_ns=stat.st_mtime_ns,
+    )
+    stats.documents_excluded += 1
+    print(f"  excluded {plan.rel_path} entirely (no indexable sections)")
 
 
 def _extract_stable(
@@ -579,6 +651,9 @@ def _print_summary(stats: SyncStats) -> None:
     print(f"  Chunks removed:   {stats.chunks_removed:,}")
     print(f"  Tasks succeeded:  {stats.tasks:,}")
     print(f"  Failures:         {stats.failed:,}")
+    if stats.sections_excluded or stats.documents_excluded:
+        print(f"  Sections excluded: {stats.sections_excluded:,}")
+        print(f"  Sources excluded:  {stats.documents_excluded:,}")
     print("Sync complete." if stats.failed == 0 else "Sync finished with failures.")
 
 

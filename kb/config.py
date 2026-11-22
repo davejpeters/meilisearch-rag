@@ -47,6 +47,8 @@ class Settings:
     client_timeout_s: int = DEFAULT_CLIENT_TIMEOUT_S
     max_file_mb: int = DEFAULT_MAX_FILE_MB
     encoding: str | None = None
+    exclude_matter: bool = True
+    excluded_headings: tuple[str, ...] = ()
 
     embedder: str = DEFAULT_EMBEDDER
     model: str = DEFAULT_MODEL
