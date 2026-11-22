@@ -224,6 +224,18 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"skip files larger than this (default: {DEFAULT_MAX_FILE_MB} MB)",
     )
     sync_parser.add_argument(
+        "--keep-front-matter",
+        action="store_true",
+        help="also index indexes, tables of contents, bibliographies, and similar matter",
+    )
+    sync_parser.add_argument(
+        "--exclude-heading",
+        action="append",
+        default=[],
+        metavar="TITLE",
+        help="additional section heading to exclude (repeatable)",
+    )
+    sync_parser.add_argument(
         "--manifest",
         type=Path,
         default=None,
@@ -269,6 +281,10 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
             batch_bytes=args.batch_bytes,
             max_file_mb=args.max_file_mb,
             encoding=args.encoding,
+            exclude_matter=not args.keep_front_matter,
+            excluded_headings=tuple(
+                heading.strip() for heading in args.exclude_heading if heading.strip()
+            ),
         )
     if args.command == "init":
         settings = replace(settings, model=args.model)
