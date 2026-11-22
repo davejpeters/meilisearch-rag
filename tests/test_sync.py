@@ -452,3 +452,115 @@ def test_fingerprint_changes_reports_each_difference():
         "chunk_size 150 -> 200",
         "overlap 10 -> 20",
     ]
+
+
+# --------------------------------------------------------------------------- #
+# Ingestion-time curation
+# --------------------------------------------------------------------------- #
+
+
+def test_sync_excludes_front_and_back_matter(library, tmp_path, client):
+    path = library / "book.md"
+    path.write_text(
+        "# Book\n\n"
+        "## Intro\n\n"
+        + "Useful sentence explains something. " * 8
+        + "\n\n## Index\n\nAlpha 1, Beta 2.\n",
+        encoding="utf-8",
+    )
+
+    stats = run_sync(make_settings(tmp_path), library, client=client)
+
+    documents = client.source_documents("book.md")
+    assert stats.sections_excluded == 1
+    assert stats.documents_excluded == 0
+    assert documents
+    assert {document["section"] for document in documents} == {"Book > Intro"}
+    assert all("Alpha 1" not in document["content"] for document in documents)
+
+
+def test_fully_excluded_document_is_recorded_with_zero_chunks(library, tmp_path, client):
+    path = library / "book.md"
+    path.write_text("# Index\n\nAlpha 1, Beta 2.\n", encoding="utf-8")
+    settings = make_settings(tmp_path)
+
+    stats = run_sync(settings, library, client=client)
+
+    assert stats.documents_excluded == 1
+    assert stats.sections_excluded == 1
+    assert client.source_documents("book.md") == []
+    with Manifest(settings.manifest) as manifest:
+        record = manifest.get("book.md")
+    assert record.status == "indexed"
+    assert record.chunk_count == 0
+
+    wait_calls = client.wait_calls
+    stats = run_sync(settings, library, client=client)
+
+    assert stats.unchanged == 1
+    assert stats.documents_excluded == 0
+    assert client.wait_calls == wait_calls
+
+
+def test_keep_front_matter_disables_exclusion(library, tmp_path, client):
+    path = library / "book.md"
+    path.write_text("# Index\n\nAlpha 1, Beta 2.\n", encoding="utf-8")
+
+    stats = run_sync(
+        make_settings(tmp_path, exclude_matter=False),
+        library,
+        client=client,
+    )
+
+    assert stats.sections_excluded == 0
+    assert stats.documents_excluded == 0
+    assert client.source_documents("book.md")
+
+
+def test_enabling_curation_removes_previous_chunks(library, tmp_path, client):
+    path = library / "book.md"
+    path.write_text("# Index\n\nAlpha 1, Beta 2.\n", encoding="utf-8")
+    run_sync(make_settings(tmp_path, exclude_matter=False), library, client=client)
+    previous = client.source_documents("book.md")
+    assert previous
+
+    stats = run_sync(make_settings(tmp_path), library, client=client)
+
+    assert stats.modified == 1
+    assert stats.documents_excluded == 1
+    assert stats.chunks_removed == len(previous)
+    assert client.source_documents("book.md") == []
+
+
+def test_extra_excluded_heading_is_applied(library, tmp_path, client):
+    path = library / "book.md"
+    path.write_text(
+        "# Book\n\n"
+        "## Body\n\n"
+        + "Useful sentence explains something. " * 8
+        + "\n\n## Colophon\n\nPrinted by Example Press.\n",
+        encoding="utf-8",
+    )
+
+    stats = run_sync(
+        make_settings(tmp_path, excluded_headings=("Colophon",)),
+        library,
+        client=client,
+    )
+
+    documents = client.source_documents("book.md")
+    assert stats.sections_excluded == 1
+    assert {document["section"] for document in documents} == {"Book > Body"}
+    assert all("Printed by" not in document["content"] for document in documents)
+
+
+def test_fingerprint_records_curation_settings(library, tmp_path, client):
+    write_markdown(library / "a.md")
+    settings = make_settings(tmp_path, excluded_headings=("Colophon",))
+
+    run_sync(settings, library, client=client)
+
+    fingerprint = read_fingerprint(settings)
+    assert fingerprint["curation_version"] >= 1
+    assert fingerprint["exclude_matter"] is True
+    assert fingerprint["excluded_headings"] == ["colophon"]

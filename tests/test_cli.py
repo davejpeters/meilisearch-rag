@@ -87,6 +87,28 @@ def test_sync_settings_include_chunk_and_batch_options():
     assert settings.max_file_mb == 5
 
 
+def test_sync_curation_options_are_forwarded():
+    args = build_parser().parse_args(
+        [
+            "sync",
+            "/tmp/library",
+            "--exclude-heading",
+            "Colophon",
+            "--exclude-heading",
+            "  Epigraph  ",
+        ]
+    )
+    settings = settings_from_args(args)
+
+    assert settings.exclude_matter is True
+    assert settings.excluded_headings == ("Colophon", "Epigraph")
+
+    settings = settings_from_args(
+        build_parser().parse_args(["sync", "/tmp/library", "--keep-front-matter"])
+    )
+    assert settings.exclude_matter is False
+
+
 def test_invalid_chunk_parameters_are_rejected_at_parse_time():
     args = build_parser().parse_args(
         ["sync", "/tmp/library", "--chunk-size", "100", "--overlap", "100"]
