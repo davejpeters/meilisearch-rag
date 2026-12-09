@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .chunking import DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE
 
-DEFAULT_URL = "https://search.omarchy"
+DEFAULT_URL = "https://search.internal"
 DEFAULT_INDEX = "knowledge_base"
 DEFAULT_EMBEDDER = "openai"
 DEFAULT_MODEL = "text-embedding-3-small"

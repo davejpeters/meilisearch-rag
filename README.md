@@ -36,7 +36,7 @@ Credentials are read from the environment first, then from `pass`:
 | `MEILI_API_KEY`  | `meilisearch/admin_apikey` |
 | `OPENAI_API_KEY` | `openai/apikey`            |
 
-`MEILI_URL` (default `https://search.omarchy`) and `MEILI_CA_BUNDLE` are also
+`MEILI_URL` (default `https://search.internal`) and `MEILI_CA_BUNDLE` are also
 honoured. Each `*_PASS_ENTRY` variable overrides the `pass` entry name (for
 example `MEILI_API_KEY_PASS_ENTRY`). A whitespace-only variable is treated as
 unset and falls through to `pass`.
