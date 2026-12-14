@@ -404,19 +404,3 @@ as `documentTemplateMaxBytes`. Set `MEILI_INTEGRATION_URL` (and
 ```sh
 pytest -m integration
 ```
-
-## Migrating from the previous script
-
-The document schema and IDs changed. Old chunks (`source` field, MD5 ids) will
-not be matched by the new manifest, so rebuild the index once:
-
-```sh
-./injest.py init --recreate
-./injest.py sync ~/Knowledge
-```
-
-## Not included (deliberately)
-
-OCR fallback, local/Ollama embedders, reranking, automatic tagging, and a
-file watcher. The extraction/chunking layer already produces plain records,
-so any of those can be added without changing the parsers.
